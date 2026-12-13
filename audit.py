@@ -21,7 +21,7 @@ def audit(refs,payload,day):
   # Mirror UI promotion without rebuilding groups from raw (which masks publication bugs).
   related=r.get('related',[])
   alive=[x for x in [r]+(related if isinstance(related,list) else []) if eligible(x,day) and all(isinstance(x.get(k),str) for k in ('url','title','source')) and urlkey(x['url'])]
-  shown.extend(x for x in alive if x.get('status')!='excluded')
+  shown.extend(x for x in alive if x.get('status')=='news')
  result=[];seen=set();invalid=0;outside_window=0;valid_refs=[]
  for r in refs:
   if not isinstance(r,dict) or not all(isinstance(r.get(k),str) and r[k].strip() for k in ('date','url','title','source')) or not urlkey(r['url']):
@@ -61,7 +61,7 @@ def audit(refs,payload,day):
    return 'url' if any(urlkey(x['url'])==urlkey(r['url']) for x in rows) else 'title_relay' if rows else None
   # Distinguish exclusion from publication loss and same-URL date mismatch.
   same_url=[x for x in raw if urlkey(x['url'])==urlkey(r['url'])]
-  reason='visible' if visible else 'filtered' if found and all(x.get('status')=='excluded' for x in found) else 'publication_missing' if found else 'date_mismatch' if same_url else 'not_found'
+  reason='visible' if visible else 'filtered' if found and all(x.get('status')!='news' for x in found) else 'publication_missing' if found else 'date_mismatch' if same_url else 'not_found'
   result.append(dict(source=r['source'],title=r['title'],retrieved=bool(found),visible=visible,retrieved_basis=basis(found),visible_basis=basis(displayed),match_basis=basis(found+displayed),result='visible' if visible else reason if found else 'not_found',reason=reason))
  by_source={}
  for row in result:

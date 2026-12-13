@@ -1,39 +1,12 @@
-........................................................................................................................................................................................................................................................
+LX 영업레이더 선별 개선판 / 로컬 검증
+Python: python -m unittest test_radar test_deployment test_readiness
+............................................................................................................................................................................................................................................................
 ----------------------------------------------------------------------
-Ran 248 tests in 0.397s
+Ran 252 tests in 0.631s
 
 OK
-1/1 successful; 0 retained records
-0/1 successful; 1 retained records
-1/1 successful; 1 retained records
-1/1 successful; 0 retained records
-1/1 successful; 0 retained records
-0/1 successful; 100 retained records
-0/1 successful; 0 retained records
-1/1 successful; 1 retained records
-2/2 successful; 0 retained records
-0/1 successful; 1 retained records
-0/1 successful; 1 retained records
-0/1 successful; 0 retained records
-1/1 successful; 1 retained records
-0/1 successful; 0 retained records
-1/1 successful; 0 retained records
-0/1 successful; 1 retained records
-204/205 successful; 0 retained records
-0/1 successful; 1 retained records
-0/1 successful; 1 retained records
-0/1 successful; 2 retained records
-1/1 successful; 1 retained records
-1/1 successful; 2 retained records
-0/1 successful; 0 retained records
-1/1 successful; 1 retained records
-0/1 successful; 0 retained records
-0/1 successful; 1 retained records
-1/1 successful; 1 retained records
-0/1 successful; 1 retained records
-1/1 successful; 1 retained records
-0/1 successful; 1 retained records
-1/1 successful; 1 retained records
+
+JavaScript: node test_ui.js (exit 0)
 UI logic tests: PASS
 Expired scope removal: PASS
 Strict calendar date: PASS
@@ -79,8 +52,6 @@ v95 compatibility: PASS
 v96 compatibility: PASS
 v97 compatibility: PASS
 Future snapshot guard: PASS
-Python compilation: PASS
 
-Workflow YAML syntax: PASS
-Browser navigation: blocked by administrator; original smoke test retained.
-Live collection and public deployment: not performed.
+Python py_compile: PASS
+실제 GitHub 배포 및 실데이터 정확도: 미검증

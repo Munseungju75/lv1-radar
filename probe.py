@@ -19,7 +19,7 @@ def probe(job, seconds=12):
     # A provider timestamp is not verified publication evidence for Naver or cafe.
     undated=sum(x.get('status')!='excluded' and (not x.get('date') or x.get('date_basis')=='naver_provided' or (x.get('kind')=='cafe' and x.get('date_basis')!='original_verified')) for x in rows)
     unique=c.normalize_rows(rows,day)
-    return dict(excluded=sum(x.get('status')=='excluded' for x in unique.values()),returned_candidates=len(rows),kind=job[0],scope=job[1],response_ok=error is None,error=error,partial_cause=partial_cause,cap=cap,complete=error is None and not cap and not undated,undated=undated,dated=sum(x.get('status')!='excluded' for x in unique.values()),seconds=round(time.monotonic()-start,2))
+    return dict(excluded=sum(x.get('status')=='excluded' for x in unique.values()),returned_candidates=len(rows),kind=job[0],scope=job[1],response_ok=error is None,error=error,partial_cause=partial_cause,cap=cap,complete=error is None and not cap and not undated,undated=undated,dated=sum(c.apply_precision(x)['status']=='news' for x in unique.values()),seconds=round(time.monotonic()-start,2))
 
 def select_jobs(jobs):
     # Exercise every newspaper topic, not just the first topic per publisher.

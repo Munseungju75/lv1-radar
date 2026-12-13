@@ -88,7 +88,7 @@ class V43(unittest.TestCase):
 
 class V44(unittest.TestCase):
  def test_actual_headline_patterns(self):
-  for t in ['자동차 일반산단 건설공사 가시화','가덕신공항 2035년 개항 정부 계획 명시','울산시 강동관광단지 토지거래허가구역 재지정','미포산단 정비 내년 초 착공 차질']:
+  for t in ['자동차 일반산단 건설공사 가시화','가덕신공항 건설 기본계획 확정','울산시 강동관광단지 개발계획 변경','미포산단 정비 내년 초 착공 차질']:
    self.assertEqual(c.classify(t),'news')
  def test_bad_url(self):
   for u in ['https:///a','https://user:pass@example.com/a']:
@@ -282,7 +282,7 @@ class V51(unittest.TestCase):
   for title in ['서울 강서구 재개발 추진','대구 동구 산업단지 착공','인천 송도동 부지 조성']:
    r=c.record(title,'부산일보','https://example.com/x','2026-12-12','news');self.assertEqual(r['status'],'excluded');self.assertEqual(r['branches'],[])
  def test_cross_region_and_unknown(self):
-  for title,status in [('서울 기업 울산 공장 증설','news'),('김해공항 터미널 확장','news'),('대규모 산업단지 조성 추진','review')]:
+  for title,status in [('서울 기업 울산 공장 증설','news'),('김해공항 터미널 확장','excluded'),('대규모 산업단지 조성 추진','review')]:
    self.assertEqual(c.record(title,'신문','https://example.com/x','2026-12-12','news')['status'],status)
  def test_strict_dates(self):
   for date in ['20261212','2026-W50-6','2026-02-30',None]:self.assertFalse(c.weekly(date,dt.date(2026,12,12)))
@@ -352,7 +352,7 @@ class V53(unittest.TestCase):
  def test_search_expansion(self):
   with patch.dict('os.environ',{},clear=True):jobs=c.plan()
   self.assertEqual(len(jobs),204)
-  for term in ('도시재생','관광단지','데이터센터','저류지','변전소','토지거래허가'):
+  for term in ('도시재생','관광단지','데이터센터','저류지','변전소','산업단지 후보지'):
    self.assertTrue(any(term in q for k,s,q in jobs if s=='울주군'))
 
 class V54(unittest.TestCase):
@@ -760,7 +760,7 @@ class V72Tests(unittest.TestCase):
   from pathlib import Path
   day=dt.datetime(2026,12,12,tzinfo=c.KST)
   a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-12','news')
-  b=c.record('울산 산단 준공','신문','https://example.com/b','2026-12-12','news')
+  b=c.record('울산 산단 토지보상','신문','https://example.com/b','2026-12-12','news')
   with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=day),patch.object(c,'plan',return_value=[('rss','울산','test when:8d')]),patch.object(c,'fetch',side_effect=[c.PartialFetch([a],'TimeoutError'),([b],False)]+[([],False)]*6) as f:
    c.run();out=json.loads(c.OUT.read_text());self.assertEqual(f.call_count,8);self.assertEqual(len(out['raw']),2);self.assertFalse(out['diagnostics'][0]['cap'])
  def test_partial_base_empty_split_not_recovered(self):
@@ -1039,7 +1039,7 @@ class V88Tests(unittest.TestCase):
  def test_audit_cafe_mobile_desktop_identity(self):
   from audit import audit,urlkey
   day=dt.date(2026,12,12)
-  a=c.record('울산 산단 착공','개발카페','https://cafe.naver.com/test/123','2026-12-12','cafe');a['date_basis']='original_verified'
+  a=c.record('울산 산단 착공','개발카페','https://cafe.naver.com/test/123','2026-12-12','cafe');a['date_basis']='original_verified';a=c.apply_precision(a)
   b=dict(a,url='https://m.cafe.naver.com/test/123',title='다른 검색 제목')
   result=audit([a,b],{'raw':[a],'items':[a]},day)
   self.assertEqual(result['sample_size'],1);self.assertEqual(result['visible'],1)
@@ -1062,7 +1062,7 @@ class V89Tests(unittest.TestCase):
  def test_audit_cafe_distinct_posts_same_title(self):
   from audit import audit
   day=dt.date(2026,12,12)
-  a=c.record('울산 산단 착공','개발카페','https://cafe.naver.com/test/123','2026-12-12','cafe');a['date_basis']='original_verified'
+  a=c.record('울산 산단 착공','개발카페','https://cafe.naver.com/test/123','2026-12-12','cafe');a['date_basis']='original_verified';a['status']='news'
   b=dict(a,url='https://cafe.naver.com/test/124')
   self.assertEqual(audit([a,b],{'raw':[a],'items':[a]},day)['visible'],1)
  def test_probe_counts_unique_valid_records(self):
@@ -1090,7 +1090,7 @@ class V90Tests(unittest.TestCase):
   day=dt.date(2026,12,12)
   a=c.record('울산 산단 착공','경상일보','https://news.google.com/rss/articles/a','2026-12-12','news')
   b=dict(a,url='https://example.com/b')
-  d=c.record('울산 산단 준공','경상일보','https://example.com/d','2026-12-12','news')
+  d=c.record('울산 산단 부지 조성','경상일보','https://example.com/d','2026-12-12','news')
   r=audit([b,d],{'raw':[a,d],'items':[a,d]},day)
   self.assertEqual(r['url_visible'],1);self.assertEqual(r['title_relay_visible'],1)
   self.assertEqual(r['by_source']['경상일보']['url_retrieved'],1)
@@ -1261,3 +1261,30 @@ class LocalReleaseIntegrityTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.dict(c.os.environ,{'RADAR_PREVIOUS_URL':''}):
    day=c.now().date();payload=dict(version=c.SNAPSHOT_VERSION,raw=[],items=[],diagnostics=[],coverage=[],retention_date=day.isoformat())
    c.OUT.write_text(json.dumps(payload));self.assertEqual(c.prior(),payload)
+
+class SalesPrecisionRegression(unittest.TestCase):
+ def test_completed_and_irrelevant_examples(self):
+  for title in ['현대차 울산 EV공장 가동','부산 복합문화센터 개소식','울산 산업단지 준공식','부산 도로 개통','부산 사무소 개소','부산 공장 완공','부산 브릿지마라톤 도로 정체','부산 유아교육 놀이 콘텐츠 개발','베트남 농촌 도로 건설','국립진주박물관 이전 건립','세르비아 공장 폭발','미국 데이터센터 공사','울산 공장 생산 개시','부산 청사 건립 완료 준공','울산 공장 운영 시작','부산 신축 센터 문 열었다','부산 신규 병원 개원','부산 공장 공사 마무리']:
+   with self.subTest(title=title):
+    r=c.record(title,'부산일보','https://example.com/a','2026-12-12','news');self.assertEqual(r['status'],'excluded')
+    r['status']='news';self.assertEqual(c.apply_precision(r)['status'],'excluded')
+ def test_active_local_projects(self):
+  for title in ['해운대구 공공시설 건립','부산 강서구 물류단지 조성 추진','울산 신규 공장 부지 확보','기장군 공동주택 건립 추진','부산 도로 확장사업 토지보상 착수','울산 산업단지 조성 추진']:
+   with self.subTest(title=title):
+    r=c.record(title,'신문','https://example.com/a','2026-12-12','news');self.assertEqual(r['status'],'news');self.assertEqual(c.apply_precision(r)['status'],'news')
+ def test_ambiguous_not_promoted(self):
+  for title in ['대규모 산업단지 조성 추진','울산 강동관광단지 토지거래허가구역 재지정','부산 기업 서울 공장 신축']:
+   with self.subTest(title=title):
+    r=c.record(title,'신문','https://example.com/a','2026-12-12','news');self.assertNotEqual(r['status'],'news');r['status']='news';self.assertNotEqual(c.apply_precision(r)['status'],'news')
+
+ def test_publish_reclassifies_old_snapshot(self):
+  import tempfile
+  from pathlib import Path
+  day=dt.date(2026,12,12)
+  rows=[c.record(t,'신문',f'https://example.com/{i}',day.isoformat(),'news') for i,t in enumerate(['울산 산업단지 준공','부산 사무소 개소','울산 공장 가동','부산 강서구 공장 신축','서울 도로 신설','대규모 산업단지 조성 추진'])]
+  for row in rows:row.update(status='news',first_seen=day.isoformat())
+  with tempfile.TemporaryDirectory() as d,patch.object(c,'OUT',Path(d)/'data.json'):
+   payload=c.publish({}, {x['id']:x for x in rows}, [],None,None,False,day)
+   self.assertEqual([x['title'] for x in payload['items'] if x['status']=='news'],['부산 강서구 공장 신축'])
+   self.assertTrue(c.validate_snapshot(payload,day))
+   self.assertEqual(sum(x['status']=='excluded' for x in payload['raw']),4)

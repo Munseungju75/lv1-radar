@@ -14,10 +14,12 @@ from email.utils import parsedate_to_datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 KST=dt.timezone(dt.timedelta(hours=9)); ROOT=Path(__file__).parent; OUT=ROOT/'site'/'data.json'
 DISTRICTS={'부산남부':['부산 중구','부산 서구','부산 사하구','부산 강서구'],'부산중부':['부산 영도구','부산 동구','부산 북구','부산 사상구','부산진구','부산 남구'],'부산동부':['부산 동래구','부산 금정구','부산 연제구','부산 해운대구','부산 수영구'],'기장':['기장군'],'울산':['울산 중구','울산 남구','울산 동구','울산 북구','울주군']}
-ALIASES={'부산남부':['명지','대저','녹산','에코델타','가덕도','가덕신공항','다대포','김해공항','사하구','강서구','신호동','미음','지사동','장림','신평','하단','괴정','송도','아미동'],'부산중부':['북항','범천','초량','덕천','영도구','사상구','부산진구','문현','우암','감만','만덕','화명','전포','부전'],'부산동부':['센텀','해운대','동래구','금정구','연제구','수영구','반여','반송','재송','좌동','우동','망미','연산','구서','장전'],'기장':['기장군','정관읍','일광읍','장안읍','정관','일광','오시리아','동부산관광단지'],'울산':['울산','울주','온산','언양','호계','북울산','강동관광단지','미포산단','다운지구','태화강','삼산동','미포','매곡','천상','범서','웅촌','서생','온양','삼남','삼동','두동','두서','상북']}
+ALIASES={'부산남부':['명지','대저','녹산','에코델타','가덕도','가덕신공항','다대포','사하구','강서구','신호동','미음','지사동','장림','신평','하단','괴정','송도','아미동'],'부산중부':['북항','범천','초량','덕천','영도구','사상구','부산진구','문현','우암','감만','만덕','화명','전포','부전'],'부산동부':['센텀','해운대','동래구','금정구','연제구','수영구','반여','반송','재송','좌동','우동','망미','연산','구서','장전'],'기장':['기장군','정관읍','일광읍','장안읍','정관','일광','오시리아','동부산관광단지'],'울산':['울산','울주','온산','언양','호계','북울산','강동관광단지','미포산단','다운지구','태화강','삼산동','미포','매곡','천상','범서','웅촌','서생','온양','삼남','삼동','두동','두서','상북']}
 MEDIA={'busan.com':'부산일보','kookje.co.kr':'국제신문','ksilbo.co.kr':'경상일보','iusm.co.kr':'울산매일','ulsanpress.net':'울산신문','ujeil.com':'울산제일일보'}
 FEED_SOURCES=MEDIA
-TOPICS=['개발 OR 재개발 OR 재건축 OR 도시계획 OR 정비구역 OR 도시재생 OR 관광단지 OR 정비계획 OR 후보지','산단 OR 산업단지 OR 공장 OR 물류단지 OR 투자협약 OR 데이터센터','도로 OR 철도 OR 항만 OR 공항 OR 역세권','보상 OR 착공 OR 준공 OR 공모 OR 설계 OR 용역 OR 실시계획','청사 OR 공공주택 OR 학교 OR 하천 OR 공원 OR 재해예방 OR 저류지 OR 변전소','부지 OR 기본계획 OR 타당성 OR 주민설명회 OR 지목변경 OR 증설 OR 토지거래허가 OR 사업구상 OR 개발계획']
+# Multi-word Google RSS terms are quoted to reduce generic word matches.
+TOPIC_GROUPS=[['재개발','재건축','도시개발사업','택지개발','정비구역','가로주택정비','도시재생 사업'],['산업단지 조성','산단 확장','공장 신축','물류단지 조성','공장 증설','데이터센터 건립'],['도로 신설','도로 확장','철도 건설','항만 매립','신공항 건설','하천 정비사업'],['토지보상','용지매입','부지 확보','도로 실시설계','공장 착공','지적측량'],['공공청사 건립','공동주택 건설','학교 신축','병원 건립','변전소 건설','저류지 조성'],['부지 조성','도시개발 계획','산업단지 후보지','도로 건설 계획','관광단지 조성','택지 조성']]
+TOPICS=[' OR '.join('"'+t+'"' if ' ' in t else t for t in group) for group in TOPIC_GROUPS]
 def now(): return dt.datetime.now(KST)
 def clean(s): return html.unescape(re.sub('<[^>]+>',' ',s or '')).strip()
 def date(s):
@@ -60,19 +62,34 @@ def branches(t):
    if b!='울산' and '울산' in t and '부산' not in t and k in ('강서구','송도','좌동','우동','연산','정관','일광'):continue
    found.append(b);break
  return found
-LAND=r'관광개발|관광단지|토지거래허가|일반산단|신공항|재개발|재건축|도시개발|토지개발|택지|산업단지|산단|역세권|정비구역|도시계획|지구단위|공공주택|부지|토지|건립|신축|증축|매립|간척|지목변경|지적측량|에코델타|도시재생|빈집|유휴지|공공기여|정비계획|복합개발|도시계획시설|도로구역|공익사업'
-FAC=r'도로|철도|항만|공항|공장|물류|하천|공원|청사|시설|교량|터널|학교|체육관|방재|배수|센터|변전소|데이터센터|체험관|아레나|신공항|신항|댐|저류지|복합센터'
-ACT=r'개항|재지정|가시화|차질|재편|건설공사|조성|개발|건설|개설|확장|확충|정비|착공|준공|설계|보상|편입|수용|이전|증설|신설|건립|짓는다|짓기로|들어선다|들어설|인허가|허가|예산|계획|타당성|공모|투자협약|용역|인가|지정|복원|재축|매입|확보|추진|유치|구상|검토|선정|제안|고시|열람공고'
 NOISE=r'돌진|인도\s*침범|교통사고|추돌|택시.*충격|여객.*이용|노선\s*이용|항공권|음주운전|검거|구속|맛집|주가|채용|인사발령|집값|매매가'
+# Completion/operations are intentionally conservative hard exclusions, even when
+# the headline also contains a project word. Future milestones in mixed-stage
+# headlines go to exclusion too; they must not contaminate the sales list.
+COMPLETED=r'준공|완공|공사\s*(?:완료|마무리|종료)|개소|개관|개장|개업|개원|개교|오픈|가동|생산\s*개시|양산\s*(?:시작|개시)|개통|개항|운행\s*개시|입주\s*(?:시작|완료|개시)|운영\s*(?:개시|본격|실적|시작)|운영에\s*들어|분소\s*개설|사무소\s*개설|센터\s*개설|문\s*열(?:어|었|다|고)|문을\s*열'
+DISTRACTION=r'마라톤|도로\s*정체|콘텐츠\s*개발|성과\s*발표|합동\s*훈련|산불\s*진화|침수|침몰|살해|살인|폭발|농가\s*지원|AX\s*성과|교통\s*통제|시설\s*운영|유지\s*보수|생산기술|기술\s*개발|소프트웨어\s*개발|프로그램\s*개발|입주기업\s*지원|운영\s*지원|운영비\s*지원|인력\s*양성|교육\s*과정|축제|체육대회|문화행사|정비례|주민\s*갈등|조합원\s*갈등'
+# A facility noun needs a physical action; generic words such as development,
+# project, plan, expansion of a service or designation alone are insufficient.
+PROJECT=r'재개발|재건축|도시개발|택지|토지개발|산업단지|산단|물류단지|관광단지|정비구역|가로주택정비|도시재생|복합개발|공동주택|공공주택|주택단지|토지보상|토지매입|용지|부지|지적측량|지목변경|토지거래허가구역|도시계획시설|도로구역|공익사업|신공항|신항|역세권\s*개발|지구단위계획'
+FACILITY=r'공장|데이터센터|청사|학교|병원|도로|철도|항만|공항|교량|터널|하천|공원|변전소|체험관|센터|건축물|저류지|체육관|공공시설|주차장|배수시설|방재시설|댐'
+PHYSICAL_ACTION=r'조성|신축|증축|증설|건립|건설|착공|설계|보상|편입|수용|매입|확보|신설|도로\s*개설|확장|짓는다|짓기로|들어선다|들어설|인허가|건축\s*허가|매립|간척|공사\s*발주'
+PLANNING=r'개발계획|기본계획|실시계획|정비계획|타당성|공모|투자협약|인가|추진|구상|후보지|선정|제안|사업계획|심의|승인|발주|유치|결정\s*고시|계획\s*고시|열람공고'
+EXPLICIT_MEASURE=r'토지\s*보상|용지\s*매입|토지\s*매입|토지\s*편입|지적\s*측량|지목\s*변경'
+# Standalone restrictions are not a confirmed development step.
+RESTRICTION=r'토지거래허가구역\s*(?:재지정|연장|해제|지정)'
+def headline_gate(t):
+ if re.search(COMPLETED,t) or re.search(NOISE+'|'+DISTRACTION,t):return 'excluded'
+ if re.search(RESTRICTION,t) and not re.search(r'신규\s*조성|개발계획|실시계획|토지보상|착공|사업\s*추진',t):return 'review'
+ if re.search(EXPLICIT_MEASURE,t):return 'news'
+ if re.search(PROJECT,t) and re.search(PHYSICAL_ACTION+'|'+PLANNING,t):return 'news'
+ if re.search(FACILITY,t) and re.search(PHYSICAL_ACTION,t):return 'news'
+ return 'review' if re.search(PROJECT,t) else 'excluded'
 def classify(t,desc=''):
- hit=lambda p,s: bool(re.search(p,s))
- strong=hit(LAND+'|'+FAC,t) and hit(ACT,t) or hit(r'지목변경|지적측량|토지보상|정비구역|재개발|재건축',t)
- if hit(NOISE,t): return 'review' if strong else 'excluded'
- # Routine service operations are not physical land development. Preserve ambiguous cases.
- if hit(r'운행시간|운행 재개|노선 증편|교통 통제|주차 단속|휴관|개관 행사|정기 점검|시설 이용|시설 운영|통행료|이용객|입장료',t) and not hit(r'신축|증축|건립|개설|착공|준공|보상|부지|재개발|재건축|확장|조성',t):return 'excluded'
- if strong:return 'news'
- if hit(LAND+'|'+FAC,t+' '+desc) and hit(ACT,t+' '+desc):return 'review'
- return 'review' if hit(LAND+'|'+FAC,t+' '+desc) else 'excluded'
+ status=headline_gate(t)
+ if re.search(COMPLETED+'|'+NOISE+'|'+DISTRACTION,t):return 'excluded'
+ if status=='news':return status
+ if status=='review' or (desc and headline_gate(desc)!='excluded'):return 'review'
+ return 'excluded'
 def norm(t):return re.sub(r'[^가-힣a-z0-9]','',re.sub(r'\[[^]]*\]','',t.lower()))
 def notice_numbers(title):
  # Inspect the unmodified title: bracketed notice identifiers must not disappear in norm().
@@ -131,7 +148,7 @@ def plan(config_errors=None):
  if os.getenv('NAVER_CLIENT_ID') and os.getenv('NAVER_CLIENT_SECRET'):
   for ds in DISTRICTS.values():
    for d in ds:
-    for t in ['개발','재개발','산업단지','도로 개설','토지보상','공공시설','기본계획']:
+    for t in ['도시개발사업','재개발 재건축','산업단지 조성','도로 신설 확장','토지보상','공공시설 건립','부지 조성']:
      for k in ['news','cafe']:jobs.append((k,d,d+' '+t))
  # No direct feed is enabled by default. Configure only a feed with documented reuse permission.
  try:
@@ -324,16 +341,17 @@ def rss_description(value,source):
  if re.search(r'<(?:a|ol|ul|li)\b',value or '',re.I):return ''
  return clean(value)
 
-OUTSIDE=r'(?<![가-힣])(?:서울|인천|대전|대구|광주광역시|세종|제주|경기도|강원도|충청남도|충청북도|전라남도|전라북도|경상북도|창원|김해시|양산시|포항|수원|성남|용인|고양|천안|청주|전주|여수|순천)'
+OUTSIDE=r'서울|인천|대전|(?<!해운)대구|광주광역시|세종|제주|경기도|강원도|충청남도|충청북도|전라남도|전라북도|경상북도|경상남도|창원|김해|양산|진주|함안|포항|수원|성남|용인|고양|천안|청주|전주|여수|순천|베트남|세르비아|미국|일본|중국|해외'
+LOCAL=r'부산|울산|기장군|울주군|가덕도|가덕신공항|에코델타|오시리아|미포산단|강동관광단지|동부산관광단지|해운대구|부산진구|사하구|영도구|사상구|동래구|금정구|연제구|수영구|정관읍|일광읍|온산읍|언양읍|범서읍|다운지구'
 def local_status(title,desc,bs,status):
- # Explicit external geography without local evidence is excluded, not an unknown local branch.
- # Ambiguous district names in an external city are not positive evidence.
- explicit=bool(re.search(r'부산|울산|기장군|울주군|가덕도|가덕신공항|에코델타|북울산|오시리아',title))
- if re.search(OUTSIDE,title) and not explicit:
-  if re.search(r'부산|울산|기장군|울주군',desc):return 'review'
-  if re.search(r'김해공항|부산항',title):return status
+ if status=='excluded':return status
+ external=list(re.finditer(OUTSIDE,title));local=re.search(LOCAL,title)
+ if external:
+  # Distinguish an explicitly named non-local company's origin from the project site.
+  if local and all(m.end()<local.start() and re.match(r'\s*(?:소재\s*)?(?:기업|업체|건설사|시행사|본사)',title[m.end():]) for m in external):return status
+  if local or re.search(LOCAL,desc):return 'review'
   return 'excluded'
- if status=='news' and not bs and not explicit:return 'review'
+ if not local:return 'review'
  return status
 
 def record(title,source,url,d,kind,desc=''):
@@ -431,7 +449,9 @@ def fetch(job,day,include_corrections=False):
     candidate=record(clean(e.get('title')),source,url,date(e.get('pubDate','')) if k=='news' else '',k,clean(e.get('description')))
     if candidate and k=='cafe' and candidate['status']!='excluded':
      candidate['date']=verify_cafe(url)
-     if candidate['date']:candidate['date_basis']='original_verified'
+     if candidate['date']:
+      candidate['date_basis']='original_verified'
+      if local_status(candidate['title'],'',branches(candidate['title']),classify(candidate['title']))=='news':candidate['status']='news'
     if candidate and k=='news':
      candidate['date_basis']='naver_provided'
      verified=verify_news(url) if candidate['status']!='excluded' else ''
@@ -590,8 +610,24 @@ def validate_snapshot(payload,day):
  if not isinstance(diagnostics,list) or clean_diagnostics(diagnostics)!=diagnostics or coverage_summary(diagnostics)!=payload.get('coverage'):raise ValueError('invalid diagnostics')
  return True
 
+def apply_precision(x):
+ # Title-only evidence is deliberate: old RSS descriptions are not persisted and
+ # can contain related articles rather than the actual project. Never promote an
+ # old exclusion. Review candidates stay review unless a verified cafe or a
+ # title alone independently satisfies the new gate and original date rules.
+ x=dict(x); title=x['title']; bs=branches(title)
+ status=local_status(title,'',bs,classify(title))
+ if x['status']=='excluded' or status=='excluded':x['status']='excluded'
+ elif status!='news':x['status']='review'
+ elif x['status']=='review' and x['kind']!='cafe':x['status']='review'
+ elif x['kind']=='cafe' and x.get('date_basis')!='original_verified':x['status']='review'
+ else:x['status']='news'
+ if re.search(OUTSIDE,title) and x['status']=='excluded' and not re.search(LOCAL,title):bs=[]
+ x['branches']=sorted(set(bs));x['common']=len(bs)!=1
+ return x
+
 def publish(old,merged,diagnostics,attempt,last_success,naver,day):
- raw=list(normalize_rows(merged.values(),day).values())
+ raw=[apply_precision(x) for x in normalize_rows(merged.values(),day).values()]
  diagnostics=clean_diagnostics(diagnostics)
  for d in diagnostics:
   if d['kind']=='direct':d['query']='authorized feed (URL omitted)'
@@ -737,7 +773,7 @@ def run():
  usable=sum(not d['error'] or (str(d['error']).startswith('partial') and d['accepted']>0) for d in diagnostics)
  diagnostics.sort(key=lambda d:(d['kind'],d['scope'],d['query']))
  payload=publish(old,merged,diagnostics,now().isoformat(),now().isoformat() if usable else old.get('last_success'),any(j[0]=='cafe' for j in jobs),now().date())
- print(f"{success}/{len(diagnostics)} successful; {len(payload['raw'])} retained records")
+ print(f"{success}/{len(diagnostics)} successful; {sum(x['status']=='news' for x in payload['raw'])} selected records; {len(payload['raw'])} retained candidates")
 def prepare_deployment():
  # A collection may finish just before midnight. Revalidate the original
  # snapshot against its own date before rolling forward locally.
