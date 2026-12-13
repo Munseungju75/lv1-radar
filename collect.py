@@ -813,6 +813,25 @@ def direct_configured():
 
 SNAPSHOT_VERSION = 97
 
+def valid_prior_partition(raw,items):
+ # Historical grouping rules may differ. Trust only a lossless partition of
+ # the independently validated raw rows, never historical grouping decisions.
+ by_id={r['id']:r for r in raw}; seen=set()
+ for g in items:
+  if not isinstance(g,dict) or not isinstance(g.get('related'),list):return False
+  if not isinstance(g.get('id'),str):return False
+  r=by_id.get(g['id'])
+  if r is None:return False
+  related=g['related']; members=[r]+related
+  for m in members:
+   if not isinstance(m,dict) or not isinstance(m.get('id'),str) or m['id'] in seen or by_id.get(m['id'])!=m:return False
+   seen.add(m['id'])
+  if related and any(m['kind']!='news' or m['status']!='news' for m in members):return False
+  bs=sorted(set().union(*(set(m['branches']) for m in members)))
+  expected=dict(r,related=related,member_branches=r['branches'],member_common=r['common'],branches=bs,common=any(m['common'] for m in members) or len(bs)>1)
+  if g!=expected:return False
+ return seen==set(by_id)
+
 def validate_snapshot(payload,day,*,allow_legacy_group=False):
  # Validate publication as a whole before replacing the last good snapshot.
  if not isinstance(payload,dict) or payload.get('version')!=SNAPSHOT_VERSION or payload.get('retention_date')!=day.isoformat():raise ValueError('invalid retention date')
@@ -820,7 +839,7 @@ def validate_snapshot(payload,day,*,allow_legacy_group=False):
  if not isinstance(raw,list) or not isinstance(items,list):raise ValueError('invalid snapshot arrays')
  normalized=normalize_rows(raw,day)
  if len(normalized)!=len(raw) or any(not isinstance(x,dict) or normalized.get(x.get('id'))!=x for x in raw):raise ValueError('invalid or duplicate raw records')
- if group(raw)!=items and not (allow_legacy_group and (group(raw,legacy_similar)==items or group(raw,quality_similar)==items or previous_group(raw)==items)):raise ValueError('publication grouping mismatch')
+ if group(raw)!=items and not (allow_legacy_group and valid_prior_partition(raw,items)):raise ValueError('publication grouping mismatch')
  diagnostics=payload.get('diagnostics')
  if isinstance(diagnostics,list) and any(isinstance(d,dict) and d.get('kind')=='direct' and d.get('query')!='authorized feed (URL omitted)' for d in diagnostics):raise ValueError('private feed URL in publication')
  if not isinstance(diagnostics,list) or clean_diagnostics(diagnostics)!=diagnostics or coverage_summary(diagnostics)!=payload.get('coverage'):raise ValueError('invalid diagnostics')
