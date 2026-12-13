@@ -1342,3 +1342,21 @@ class ActualFeedbackQuality(unittest.TestCase):
  def test_keep_real_construction_examples(self):
   for t in ['부산 중구, 실내수영장 갖춘 국민체육센터 건립에 70억 확보','새 체육관 짓고 낡은 잔디 바꾸고…기장군, 생활체육 국비 46억 확보','기장군, 생활체육공원 조성 속도…국비 46억 7300만 원 확보','가덕도신공항 부지 조성 공사 수의계약 드디어 눈앞에','울산 자동차 일반산업단지 조성공사 수주','울산시, 동구 월봉사에 전통문화체험관 건립','울산시, 어린이 치료 특화 공공병원 건립 본격 추진']:
    with self.subTest(t=t):self.assertEqual(self.rec(t)['status'],'news')
+
+class LatestFeedbackQuality(unittest.TestCase):
+ def rec(self,t,i=0,day='2026-12-08'):
+  return c.record(t,'울산신문' if i==0 else '신문',f'https://example.com/latest/{i}',day,'news')
+ def test_nonphysical_and_stale(self):
+  for t in ['울산 월봉사 전통문화체험관 2008년 말까지 건립','부산 가덕신공항 착공 촉구','울산시 대규모 공장 건축허가 규제개선 행안부 경진대회 장려상','기장 산단 기업 8곳 전기요금 연 3억5천만원 줄인다','부산 유엔공원 일대 학생 수학여행지로 조성','부산시 지목변경 취득세 산정 개선','울산 울주군 하천 불법시설 철거지에 주민 휴양공간 조성해 우수기관','부산 특구 기술 산단서 제품화']:
+   with self.subTest(t=t):self.assertEqual(self.rec(t)['status'],'excluded')
+ def test_named_project_week(self):
+  for titles in [ ['울산시 동구 월봉사에 전통문화체험관 건립','울산 동구 월봉사에 전통문화체험관 건립 내년 착공','울산 월봉사에 50억 규모 전통문화체험관 들어선다'], ['부산 북항 돔 아레나 건립 본격 논의','부산 북항에 1조 6천억 돔 아레나 2030년 착공 목표','부산 북항 4만석 돔구장 유치 본격화'] , ['부산 중구 국민체육센터 건립 공모 선정 국시비 70억 확보','조승환 의원 부산 중구 국민체육센터 건립 국비 40억 원 확보'] ]:
+   rows=[self.rec(t,i,'2026-12-%02d'%(7+i*2)) for i,t in enumerate(titles)]
+   self.assertTrue(all(r['status']=='news' for r in rows));self.assertEqual(len(c.group(rows)),1)
+ def test_three_words_even_same_publisher(self):
+  a=self.rec('울산 동구 월봉사 전통문화체험관 건립 추진');b=self.rec('울산 동구 월봉사 전통문화체험관 신규 건립',1,'2026-12-12');b['source']=a['source'];self.assertTrue(c.similar(a,b))
+ def test_migration_quality_group(self):
+  day=dt.date(2026,12,13);rows=[self.rec('울산 월봉사 전통문화체험관 건립',0,'2026-12-07'),self.rec('울산 월봉사 전통문화체험관 내년 착공',1,'2026-12-12')]
+  for r in rows:r['first_seen']=r['date']
+  raw=list(c.normalize_rows(rows,day).values());old=dict(version=c.SNAPSHOT_VERSION,retention_date=day.isoformat(),raw=raw,items=c.group(raw,c.quality_similar),diagnostics=[],coverage=[])
+  self.assertEqual(len(old['items']),2);self.assertTrue(c.validate_snapshot(old,day,allow_legacy_group=True));self.assertEqual(len(c.group(raw)),1)

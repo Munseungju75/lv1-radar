@@ -101,3 +101,6 @@ assert.equal(futureSnapshot({attempt:'2026-12-13T09:00:00+09:00'},'2026-12-13',c
 assert.equal(futureSnapshot({last_success:'2026-12-13T08:04:00+09:00'},'2026-12-13',currentTime),false);
 assert.equal(futureSnapshot({retention_date:'2026-12-13',attempt:null},'2026-12-13',currentTime),false);
 console.log('Future snapshot guard: PASS');
+const orderFn=new Function('latestDate',s.slice(s.indexOf('function branchTitleOrder'),s.indexOf('function render'))+';return branchTitleOrder')(()=> '2026-12-12');
+const orderRows=[{title:'가',branches:['울산']},{title:'나',branches:['부산남부']},{title:'가',branches:['부산남부']},{title:'가',branches:[],common:true},{title:'가',branches:['부산중부']}];
+assert.deepEqual(orderRows.sort(orderFn).map(x=>[x.branches[0],x.title]),[['부산남부','가'],['부산남부','나'],['부산중부','가'],['울산','가'],[undefined,'가']]);console.log('Branch and Korean title order: PASS');
