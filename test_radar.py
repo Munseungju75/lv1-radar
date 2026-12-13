@@ -1448,3 +1448,20 @@ class GroupPerformanceRegressionTests(unittest.TestCase):
    result=c.group(rows)
   self.assertEqual(len(result),100)
   self.assertEqual({x['id'] for x in result},{x['id'] for x in rows})
+
+class DistrictDedupSafetyTests(unittest.TestCase):
+ def row(self,title,n):
+  return c.record(title,'신문',f'https://example.com/district/{n}','2026-12-13','news')
+ def test_distinct_districts_same_branch(self):
+  for a,b in [('부산 동래구 노후 학교 복합시설 신축 추진','부산 금정구 노후 학교 복합시설 신축 추진'),('울산 남구 노후 공공청사 복합시설 건립 추진','울산 북구 노후 공공청사 복합시설 건립 추진'),('부산 중구 국민체육센터 건립 공모 선정 국시비 70억 확보','부산 서구 국민체육센터 건립 공모 선정 국시비 70억 확보')]:
+   rows=[self.row(a,1),self.row(b,2)]
+   self.assertFalse(c.similar(*rows));self.assertEqual(len(c.group(rows)),2)
+ def test_same_district_alias(self):
+  self.assertEqual(c.explicit_districts('부산광역시 동래구 학교 건립'),c.explicit_districts('동래구 학교 건립'))
+  rows=[self.row('부산 동래구 노후 학교 복합시설 신축 추진',1),self.row('부산 동래구 노후 학교 복합시설 신축 추진',2)]
+  self.assertEqual(len(c.group(rows)),1)
+ def test_no_unknown_district_bridge(self):
+  rows=[self.row('울산 남구 노후 공공청사 복합시설 건립 추진',1),self.row('울산 노후 공공청사 복합시설 건립 추진',2),self.row('울산 북구 노후 공공청사 복합시설 건립 추진',3)]
+  self.assertEqual(len(c.group(rows)),2)
+  for item in c.group(rows):
+   self.assertFalse(any(c.district_conflict(item,r) for r in item['related']))

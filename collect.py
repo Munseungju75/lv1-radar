@@ -211,7 +211,25 @@ def comparison_words(t):
  words={re.sub(r'(?:에서|에는|으로|까지|에|의|을|를|은|는)$','',w) for w in re.findall(r'[가-힣A-Za-z0-9]+',t)}
  return frozenset(w for w in words-stop if len(w)>=2 and not re.fullmatch(r'[0-9]+(?:억|만|천|년|원)?',w))
 
+@lru_cache(maxsize=8192)
+def explicit_districts(title):
+ # District names are stronger evidence than branch membership. In particular,
+ # the Ulsan branch covers five distinct jurisdictions and must not merge them.
+ t=re.sub(r'(부산|울산)광역시',r'\1',title)
+ found=set()
+ for city,district in re.findall(r'(부산|울산)\s*(중구|서구|동구|남구|북구|강서구|사하구|영도구|사상구|부산진구|동래구|금정구|연제구|해운대구|수영구|기장군|울주군)',t):
+  key=city+' '+district
+  if any(key in ds for ds in DISTRICTS.values()) or (city=='부산' and district=='기장군') or (city=='울산' and district=='울주군'):found.add(key)
+ for district in ('강서구','사하구','영도구','사상구','부산진구','동래구','금정구','연제구','해운대구','수영구','기장군','울주군'):
+  if district in t:found.add(('울산 ' if district=='울주군' else '부산 ')+district)
+ return frozenset(found)
+
+def district_conflict(a,b):
+ x,y=explicit_districts(a['title']),explicit_districts(b['title'])
+ return bool(x and y and x.isdisjoint(y))
+
 def similar(a,b):
+ if district_conflict(a,b):return False
  if previous_similar(a,b):return True
  x,y=a['title'],b['title']
  if notice_numbers(x) or notice_numbers(y):return False
@@ -237,7 +255,7 @@ def previous_group(items, matcher=None):
  out=[]; candidates=[]
  for a in sorted(items,key=lambda x:(publisher_priority(x),x['date'],x['url']),reverse=True):
   is_candidate=a['kind']=='news' and a['status']=='news'
-  match=next((b for b in candidates if matcher(a,dict(b,branches=b['member_branches']))),None) if is_candidate else None
+  match=next((b for b in candidates if matcher(a,dict(b,branches=b['member_branches'])) and not any(district_conflict(a,r) for r in b['related'])),None) if is_candidate else None
   if match:
    match['related'].append(a);match['branches']=sorted(set(match['branches']+a['branches']))
    match['common']=match['common'] or a['common'] or len(match['branches'])>1
@@ -261,6 +279,7 @@ def group(items, matcher=None):
   if a['kind']!='news' or b['kind']!='news' or a['status']!='news' or b['status']!='news':return False
   if not set(a['branches'])&set(b['branches']):return False
   aa,bb=members(a),members(b)
+  if any(district_conflict(x,y) for x in aa for y in bb):return False
   if not set.intersection(*(set(x['branches']) for x in aa+bb)):return False
   if not all(x['kind']=='news' and x['status']=='news' for x in aa+bb):return False
   if all(similar(x,y) for x in aa for y in bb):return True
@@ -890,7 +909,7 @@ def run():
  global _news_count,_cafe_count
  _news_count=_cafe_count=0
  _news_locations.clear()
- comparison_stage.cache_clear();comparison_words.cache_clear()
+ comparison_stage.cache_clear();comparison_words.cache_clear();explicit_districts.cache_clear()
  verify_news.cache_clear();verify_cafe.cache_clear()
  day=now().date();old=publication_prior(prior());merged=normalize_rows(old.get('raw',[]),day);diagnostics=[]
  deadline=time.monotonic()+float(os.getenv('RADAR_COLLECTION_BUDGET_SECONDS','2400'))
