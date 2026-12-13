@@ -194,20 +194,22 @@ def previous_similar(a,b):
  return len(words(x)&words(y))>=3
 
 # Normalize funding expressions before classifying actual project milestones.
+@lru_cache(maxsize=8192)
 def comparison_stage(t):
  t=re.sub(r'국\s*[·ㆍ·/・]?\s*시비|국\s*[·ㆍ/・]?\s*도비','국비',t)
  t=re.sub(r'착공\s*(?:목표|예정|계획|추진)','계획',t)
  t=re.sub(r'(?:내년|올해|20\d{2}년)\s*착공','계획',t)
  if re.search(r'(?:국비|시비|예산|사업비|\d+\s*억(?:\s*원)?)',t) and re.search(r'확보|공모\s*선정|지원\s*확정',t):
-  return (milestone(t)-{'계획논의'})|{'예산'}
- return milestone(t)
+  return frozenset((milestone(t)-{'계획논의'})|{'예산'})
+ return frozenset(milestone(t))
 
+@lru_cache(maxsize=8192)
 def comparison_words(t):
  t=re.sub(r'국\s*[·ㆍ/・]?\s*시비|국\s*[·ㆍ/・]?\s*도비','국비',t)
  t=re.sub(r'(\d+)\s*억\s*원',r'\1억',t)
  stop={'부산','울산','부산시','울산시','사업','추진','건립','조성','개발','건설','본격','본격화','계획','확보','공사','신규','관련','논의','검토','착공','예정','산업단지','일반산업단지','공동주택','공장','도로','센터','내년','올해','국비','시비','예산','사업비','공모','선정'}
  words={re.sub(r'(?:에서|에는|으로|까지|에|의|을|를|은|는)$','',w) for w in re.findall(r'[가-힣A-Za-z0-9]+',t)}
- return {w for w in words-stop if len(w)>=2 and not re.fullmatch(r'[0-9]+(?:억|만|천|년|원)?',w)}
+ return frozenset(w for w in words-stop if len(w)>=2 and not re.fullmatch(r'[0-9]+(?:억|만|천|년|원)?',w))
 
 def similar(a,b):
  if previous_similar(a,b):return True
@@ -232,13 +234,17 @@ def publisher_priority(x):
 
 def previous_group(items, matcher=None):
  matcher=matcher or previous_similar
- out=[]
+ out=[]; candidates=[]
  for a in sorted(items,key=lambda x:(publisher_priority(x),x['date'],x['url']),reverse=True):
-  match=next((b for b in out if a['kind']==b['kind']=='news' and a['status']==b['status']=='news' and matcher(a,dict(b,branches=b['member_branches']))),None)
+  is_candidate=a['kind']=='news' and a['status']=='news'
+  match=next((b for b in candidates if matcher(a,dict(b,branches=b['member_branches']))),None) if is_candidate else None
   if match:
    match['related'].append(a);match['branches']=sorted(set(match['branches']+a['branches']))
    match['common']=match['common'] or a['common'] or len(match['branches'])>1
-  else:out.append(dict(a,related=[],member_branches=list(a['branches']),member_common=a['common']))
+  else:
+   entry=dict(a,related=[],member_branches=list(a['branches']),member_common=a['common'])
+   out.append(entry)
+   if is_candidate:candidates.append(entry)
  return sorted(out,key=lambda x:(max([x['date']]+[r['date'] for r in x['related']]),x['date'],x['url']),reverse=True)
 def group(items, matcher=None):
  if matcher is not None:return previous_group(items,matcher)
@@ -250,6 +256,10 @@ def group(items, matcher=None):
   a.update(branches=g['member_branches'],common=g['member_common'])
   return [a]+g['related']
  def compatible(a,b):
+  # Review/excluded records are never eligible for grouping. Avoid reconstructing
+  # and comparing them in the quadratic second pass.
+  if a['kind']!='news' or b['kind']!='news' or a['status']!='news' or b['status']!='news':return False
+  if not set(a['branches'])&set(b['branches']):return False
   aa,bb=members(a),members(b)
   if not set.intersection(*(set(x['branches']) for x in aa+bb)):return False
   if not all(x['kind']=='news' and x['status']=='news' for x in aa+bb):return False
@@ -260,10 +270,12 @@ def group(items, matcher=None):
   if any(notice_numbers(t) or project_identity(t) for t in titles):return False
   if len({comparison_stage(t) for t in titles})!=1:return False
   if len({tuple(re.findall(r'\d+\s*(?:단계|차|구역|지구)',t)) for t in titles})!=1:return False
-  if len(set.intersection(*(comparison_words(t) for t in titles)))<2:return False
+  if len(frozenset.intersection(*(comparison_words(t) for t in titles)))<2:return False
   return any(similar(x,y) for x in aa for y in bb)
  i=0
  while i<len(out):
+  if out[i]['kind']!='news' or out[i]['status']!='news':
+   i+=1;continue
   j=i+1
   while j<len(out):
    if not compatible(out[i],out[j]):j+=1;continue
@@ -277,7 +289,7 @@ def group(items, matcher=None):
   i+=1
  return sorted(out,key=lambda x:(max([x['date']]+[r['date'] for r in x['related']]),x['date'],x['url']),reverse=True)
 
-def plan(config_errors=None):
+def plan(config_errors=None, *, publication=False):
  jobs=[]
  for b,ds in DISTRICTS.items():
   for d in ds:
@@ -289,7 +301,7 @@ def plan(config_errors=None):
   for t in TOPICS:jobs.append(('rss',r,f'{r} ({t}) when:8d'))
  for domain,m in MEDIA.items():
   for t in TOPICS:jobs.append(('rss',m,f'site:{domain} ({t}) when:8d'))
- if os.getenv('NAVER_CLIENT_ID') and os.getenv('NAVER_CLIENT_SECRET'):
+ if not publication and os.getenv('NAVER_CLIENT_ID') and os.getenv('NAVER_CLIENT_SECRET'):
   for ds in DISTRICTS.values():
    for d in ds:
     for t in ['도시개발사업','재개발 재건축','산업단지 조성','도로 신설 확장','토지보상','공공시설 건립','부지 조성']:
@@ -863,15 +875,24 @@ def prior():
   except Exception as e:raise RuntimeError('Previous snapshot unavailable; refusing to overwrite it') from e
  if not OUT.exists():return {}
  return read_local_prior()
+def publication_prior(old):
+ # Legacy snapshots lack per-record API provenance. If Naver was enabled,
+ # rebuild from permitted sources rather than republish mixed derivative data.
+ if old.get('naver') or any(isinstance(d,dict) and d.get('kind') in ('news','cafe') for d in old.get('diagnostics',[])):
+  return dict(old,raw=[],items=[],diagnostics=[],coverage=[],naver=False,last_success=None)
+ return old
+
 def purge(local_only=False):
- old=read_local_prior() if local_only else prior();day=now().date()
+ old=publication_prior(read_local_prior() if local_only else prior());day=now().date()
  if not isinstance(old,dict) or not isinstance(old.get('raw'),list):raise ValueError('invalid local snapshot; refusing overwrite')
  return publish(old,normalize_rows(old.get('raw',[]),day),old.get('diagnostics',[]),old.get('attempt'),old.get('last_success'),old.get('naver',False),day)
 def run():
  global _news_count,_cafe_count
  _news_count=_cafe_count=0
+ _news_locations.clear()
+ comparison_stage.cache_clear();comparison_words.cache_clear()
  verify_news.cache_clear();verify_cafe.cache_clear()
- day=now().date();old=prior();merged=normalize_rows(old.get('raw',[]),day);diagnostics=[]
+ day=now().date();old=publication_prior(prior());merged=normalize_rows(old.get('raw',[]),day);diagnostics=[]
  deadline=time.monotonic()+float(os.getenv('RADAR_COLLECTION_BUDGET_SECONDS','2400'))
  def worker(job):
   _context.deadline=deadline
@@ -882,7 +903,7 @@ def run():
   except PartialFetch as e:return job,filter_fetch_rows(e.rows,day,True),True,'partial pages: '+e.cause
   except Exception as e:return job,[],False,error_label(e)
  config_errors=[]
- jobs=plan(config_errors)
+ jobs=plan(config_errors, publication=True)
  for kind,scope,error in config_errors:
   diagnostics.append(dict(kind=kind,scope=scope,query="authorized feed (URL omitted)",count=0,error=error,cap=False))
  # Start with diverse sources and regions, not all searches for a single district.

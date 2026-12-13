@@ -106,3 +106,13 @@ class NaverConnectionTests(unittest.TestCase):
         r=ReadinessTests().report()
         r['naver_connection']={'news':{'status':'authenticated'},'cafe':{'status':'failed'}}
         self.assertFalse(assess(r)['source_probe_pass'])
+
+    def test_connection_only_not_full_coverage(self):
+        r=ReadinessTests().report()
+        r['naver_connection']={k:{'status':'authenticated'} for k in ('news','cafe')}
+        for row in r['by_scope']:
+            if row['kind'] in ('news','cafe'):row['complete']=0
+        result=assess(r)
+        self.assertTrue(result['connection_diagnostic_pass'])
+        self.assertFalse(result['source_probe_pass'])
+        self.assertFalse(result['naver_publication_enabled'])

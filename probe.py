@@ -5,6 +5,10 @@ from concurrent.futures import ThreadPoolExecutor
 import collect as c
 
 def probe(job, seconds=12):
+    if job[0] in ('news','cafe'):
+        result=naver_connection(job[0],seconds=25,query=job[2])
+        ok=result['status']=='authenticated'
+        return dict(kind=job[0],scope=job[1],returned_candidates=result.get('returned',0),response_ok=ok,error=None if ok else result.get('error',result['status']),partial_cause=None,cap=False,complete=False,undated=0,dated=0,excluded=0,seconds=result.get('seconds',0),connection_only=True)
     c._context.deadline=time.monotonic()+seconds
     start=time.monotonic();partial_cause=None
     day=c.now().date()
@@ -55,7 +59,7 @@ def error_counts(results):
             counts[label]=counts.get(label,0)+1
     return counts
 
-def naver_connection(kind, seconds=25):
+def naver_connection(kind, seconds=25, query='부산 도시개발'):
     """One result page, no article processing or storage; never expose response body."""
     if kind not in ('news','cafe'):
         raise ValueError('unsupported provider')
@@ -63,7 +67,7 @@ def naver_connection(kind, seconds=25):
         return {'status':'not_configured'}
     headers={'User-Agent':'LX-Radar/97','X-NCP-APIGW-API-KEY-ID':os.environ['NAVER_CLIENT_ID'],'X-NCP-APIGW-API-KEY':os.environ['NAVER_CLIENT_SECRET']}
     endpoint='news' if kind=='news' else 'cafearticle'
-    url='https://naverapihub.apigw.ntruss.com/search/v1/'+endpoint+'?'+urlencode(dict(query='부산 도시개발',display=1,start=1,sort='date',format='json'))
+    url='https://naverapihub.apigw.ntruss.com/search/v1/'+endpoint+'?'+urlencode(dict(query=query,display=1,start=1,sort='date',format='json'))
     start=time.monotonic()
     old=getattr(c._context,'deadline',None)
     c._context.deadline=start+seconds

@@ -973,9 +973,9 @@ class V82Tests(unittest.TestCase):
   self.assertFalse(c.similar(a,dict(a,title='울산 산업단지 조성 공고',source='울주군')))
  def test_probe_unverified_provider_date(self):
   import probe
-  with patch.object(c,'fetch',return_value=([{'date':'2026-12-12','date_basis':'naver_provided','kind':'news','status':'news'}],False)):
+  with patch.object(probe,'naver_connection',return_value={'status':'authenticated','returned':1}) as connection,patch.object(c,'fetch') as fetch:
    result=probe.probe(('news','울산','개발'))
-  self.assertFalse(result['complete']);self.assertEqual(result['undated'],1)
+  self.assertFalse(result['complete']);self.assertEqual(result['dated'],0);self.assertTrue(result['connection_only']);fetch.assert_not_called();connection.assert_called_once()
 
 class NewsOnlyTests(unittest.TestCase):
  def test_retired_source_migration_keeps_news_reports(self):
@@ -1418,3 +1418,33 @@ class MultipleLocationTests(unittest.TestCase):
   page='<link rel="canonical" href="'+url+'"><script type="application/ld+json">'+json.dumps(data)+'</script>'
   self.assertIn('신복교차로',article_location_text(page,url))
   self.assertEqual(article_location_text(page,url+'b'),'')
+
+class NaverPublicationSeparationTests(unittest.TestCase):
+ def test_publication_plan_excludes_naver_even_with_credentials(self):
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'test','NAVER_CLIENT_SECRET':'test'},clear=True):
+   jobs=c.plan(publication=True)
+   self.assertEqual(len(jobs),204);self.assertTrue(all(j[0]=='rss' for j in jobs))
+   self.assertEqual(len(c.plan()),498)
+ def test_mixed_legacy_data_not_republished(self):
+  old=dict(naver=True,raw=[{'title':'mixed'}],items=[{}],diagnostics=[],last_success='old')
+  self.assertEqual(c.publication_prior(old)['raw'],[]);self.assertIsNone(c.publication_prior(old)['last_success']);self.assertTrue(old['raw'])
+ def test_independent_legacy_data_preserved(self):
+  old=dict(naver=False,raw=[{'title':'independent'}],diagnostics=[{'kind':'rss'}])
+  self.assertEqual(c.publication_prior(old),old)
+
+class GroupPerformanceRegressionTests(unittest.TestCase):
+ def test_cached_title_features_immutable_and_reused(self):
+  title='부산 중구 국민체육센터 건립 국·시비 70억 원 확보'
+  for fn in (c.comparison_stage,c.comparison_words):
+   fn.cache_clear(); first=fn(title); second=fn(title)
+   self.assertIs(first,second);self.assertIsInstance(first,frozenset)
+   self.assertEqual(fn.cache_info().hits,1)
+ def test_review_rows_do_not_enter_matching(self):
+  rows=[]
+  for i in range(100):
+   row=c.record('울산 산업단지 조성 추진','신문',f'https://example.com/{i}','2026-12-13','news')
+   row['status']='review';rows.append(row)
+  with patch.object(c,'similar',side_effect=AssertionError('review must not be compared')):
+   result=c.group(rows)
+  self.assertEqual(len(result),100)
+  self.assertEqual({x['id'] for x in result},{x['id'] for x in rows})

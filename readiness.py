@@ -24,6 +24,8 @@ def assess(report):
     for kind in ('news', 'cafe'):
         rows = [groups.get((kind, ds[0])) for ds in c.DISTRICTS.values()]
         providers[kind] = state(rows, len(c.DISTRICTS), 1)
+        if report.get('naver_connection', {}).get(kind, {}).get('status') == 'authenticated' and all(r and r['attempted']==1 and r['responded']==1 for r in rows):
+            providers[kind] = 'connection_only' 
     ready = all(x == 'responding' for x in [*papers.values(), *providers.values()]) and not report['configuration_errors']
     if 'naver_connection' in report:
         ready = ready and all(report['naver_connection'].get(k, {}).get('status') == 'authenticated' for k in ('news','cafe'))
@@ -43,6 +45,8 @@ def assess(report):
             'naver_connection': report.get('naver_connection', {}),
             'configuration_errors': report['configuration_errors'],
             'source_probe_pass': ready,
+            'naver_publication_enabled': False,
+            'connection_diagnostic_pass': all(v=='responding' for v in papers.values()) and not report['configuration_errors'] and all(v in ('responding','connection_only') for v in providers.values()) and all(report.get('naver_connection', {}).get(k, {}).get('status')=='authenticated' for k in ('news','cafe')), 
             'recall_measured': False, 'deployment_verified': False}
 
 
@@ -50,7 +54,7 @@ def main():
     report = probe.run_report()
     result = assess(report)
     print(json.dumps({'readiness': result, 'diagnostics': report}, ensure_ascii=False, indent=2))
-    if '--strict' in sys.argv and not result['source_probe_pass']:
+    if '--strict' in sys.argv and not result['connection_diagnostic_pass']:
         return 2
     return 0
 
