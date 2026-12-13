@@ -14,7 +14,7 @@ from email.utils import parsedate_to_datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 KST=dt.timezone(dt.timedelta(hours=9)); ROOT=Path(__file__).parent; OUT=ROOT/'site'/'data.json'
 DISTRICTS={'부산남부':['부산 중구','부산 서구','부산 사하구','부산 강서구'],'부산중부':['부산 영도구','부산 동구','부산 북구','부산 사상구','부산진구','부산 남구'],'부산동부':['부산 동래구','부산 금정구','부산 연제구','부산 해운대구','부산 수영구'],'기장':['기장군'],'울산':['울산 중구','울산 남구','울산 동구','울산 북구','울주군']}
-ALIASES={'부산남부':['명지','대저','녹산','에코델타','가덕도','가덕신공항','다대포','사하구','강서구','신호동','미음','지사동','장림','신평','하단','괴정','송도','아미동'],'부산중부':['북항','범천','초량','덕천','영도구','사상구','부산진구','문현','우암','감만','만덕','화명','전포','부전'],'부산동부':['센텀','해운대','동래구','금정구','연제구','수영구','반여','반송','재송','좌동','우동','망미','연산','구서','장전'],'기장':['기장군','정관읍','일광읍','장안읍','정관','일광','오시리아','동부산관광단지'],'울산':['울산','울주','온산','언양','호계','북울산','강동관광단지','미포산단','다운지구','태화강','삼산동','미포','매곡','천상','범서','웅촌','서생','온양','삼남','삼동','두동','두서','상북']}
+ALIASES={'부산남부':['명지','대저','녹산','에코델타','가덕도','가덕신공항','다대포','사하구','강서구','신호동','미음','지사동','장림','신평','하단','괴정','송도','아미동'],'부산중부':['북항','범천','초량','덕천','영도구','사상구','부산진구','문현','우암','감만','만덕','화명','전포','부전'],'부산동부':['센텀','해운대','동래구','금정구','연제구','수영구','반여','반송','재송','좌동','우동','망미','연산','구서','장전'],'기장':['부산 기장','기장군','정관읍','일광읍','장안읍','정관','일광','오시리아','동부산관광단지'],'울산':['울산','울주','온산','언양','호계','북울산','강동관광단지','미포산단','다운지구','태화강','삼산동','미포','매곡','천상','범서','웅촌','서생','온양','삼남','삼동','두동','두서','상북']}
 MEDIA={'busan.com':'부산일보','kookje.co.kr':'국제신문','ksilbo.co.kr':'경상일보','iusm.co.kr':'울산매일','ulsanpress.net':'울산신문','ujeil.com':'울산제일일보'}
 FEED_SOURCES=MEDIA
 # Multi-word Google RSS terms are quoted to reduce generic word matches.
@@ -66,13 +66,13 @@ NOISE=r'돌진|인도\s*침범|교통사고|추돌|택시.*충격|여객.*이용
 # Completion/operations are intentionally conservative hard exclusions, even when
 # the headline also contains a project word. Future milestones in mixed-stage
 # headlines go to exclusion too; they must not contaminate the sales list.
-COMPLETED=r'준공|완공|공사\s*(?:완료|마무리|종료)|개소|개관|개장|개업|개원|개교|오픈|가동|생산\s*개시|양산\s*(?:시작|개시)|개통|개항|운행\s*개시|입주\s*(?:시작|완료|개시)|운영\s*(?:개시|본격|실적|시작)|운영에\s*들어|분소\s*개설|사무소\s*개설|센터\s*개설|문\s*열(?:어|었|다|고)|문을\s*열'
-DISTRACTION=r'마라톤|도로\s*정체|콘텐츠\s*개발|성과\s*발표|합동\s*훈련|산불\s*진화|침수|침몰|살해|살인|폭발|농가\s*지원|AX\s*성과|교통\s*통제|시설\s*운영|유지\s*보수|생산기술|기술\s*개발|소프트웨어\s*개발|프로그램\s*개발|입주기업\s*지원|운영\s*지원|운영비\s*지원|인력\s*양성|교육\s*과정|축제|체육대회|문화행사|정비례|주민\s*갈등|조합원\s*갈등'
+COMPLETED=r'준공|완공|정비사업.{0,12}완료|사업\s*완료|조성\s*완료|공사\s*(?:완료|마무리|종료)|개소|개관|개장|개업|개원|개교|오픈|가동|생산\s*개시|양산\s*(?:시작|개시)|개통|개항|운행\s*개시|입주\s*(?:시작|완료|개시)|운영\s*(?:개시|본격|실적|시작)|운영에\s*들어|분소\s*개설|사무소\s*개설|센터\s*개설|문\s*열(?:어|었|다|고)|문을\s*열'
+DISTRACTION=r'미래화\s*사업|겨울\s*경관|주민\s*(?:의견|의견을)\s*(?:청취|수렴|최대한\s*수렴)|경관\s*조성|안전망\s*강화|문화\s*조성|안전관리\s*실태|현장\s*점검|멘탈케어|워크숍|백미\s*기탁|성금\s*기탁|정책\s*개선|정책\s*일원화|전략국\s*신설|사업단\s*신설|전면\s*새\s*단장|새\s*단장|미래학교\s*설계|교원\s*확보|참여폭\s*확대|신속\s*착공\s*촉구|주요\s*성과|생태계\s*조성|마라톤|도로\s*정체|콘텐츠\s*개발|성과\s*발표|합동\s*훈련|산불\s*진화|침수|침몰|살해|살인|폭발|농가\s*지원|AX\s*성과|교통\s*통제|시설\s*운영|유지\s*보수|생산기술|기술\s*개발|소프트웨어\s*개발|프로그램\s*개발|입주기업\s*지원|운영\s*지원|운영비\s*지원|인력\s*양성|교육\s*과정|축제|체육대회|문화행사|정비례|주민\s*갈등|조합원\s*갈등'
 # A facility noun needs a physical action; generic words such as development,
 # project, plan, expansion of a service or designation alone are insufficient.
 PROJECT=r'재개발|재건축|도시개발|택지|토지개발|산업단지|산단|물류단지|관광단지|정비구역|가로주택정비|도시재생|복합개발|공동주택|공공주택|주택단지|토지보상|토지매입|용지|부지|지적측량|지목변경|토지거래허가구역|도시계획시설|도로구역|공익사업|신공항|신항|역세권\s*개발|지구단위계획'
-FACILITY=r'공장|데이터센터|청사|학교|병원|도로|철도|항만|공항|교량|터널|하천|공원|변전소|체험관|센터|건축물|저류지|체육관|공공시설|주차장|배수시설|방재시설|댐'
-PHYSICAL_ACTION=r'조성|신축|증축|증설|건립|건설|착공|설계|보상|편입|수용|매입|확보|신설|도로\s*개설|확장|짓는다|짓기로|들어선다|들어설|인허가|건축\s*허가|매립|간척|공사\s*발주'
+FACILITY=r'아레나|공장|데이터센터|청사|학교|병원|도로|철도|항만|공항|교량|터널|하천|공원|변전소|체험관|센터|건축물|저류지|체육관|공공시설|주차장|배수시설|방재시설|댐'
+PHYSICAL_ACTION=r'조성|신축|증축|증설|건립|건설|착공|설계|보상|편입|수용|매입|확보|신설|도로\s*개설|확장|짓는다|짓기로|짓고|들어선다|들어설|인허가|건축\s*허가|매립|간척|공사\s*발주'
 PLANNING=r'개발계획|기본계획|실시계획|정비계획|타당성|공모|투자협약|인가|추진|구상|후보지|선정|제안|사업계획|심의|승인|발주|유치|결정\s*고시|계획\s*고시|열람공고'
 EXPLICIT_MEASURE=r'토지\s*보상|용지\s*매입|토지\s*매입|토지\s*편입|지적\s*측량|지목\s*변경'
 # Standalone restrictions are not a confirmed development step.
@@ -82,7 +82,9 @@ def headline_gate(t):
  if re.search(RESTRICTION,t) and not re.search(r'신규\s*조성|개발계획|실시계획|토지보상|착공|사업\s*추진',t):return 'review'
  if re.search(EXPLICIT_MEASURE,t):return 'news'
  if re.search(PROJECT,t) and re.search(PHYSICAL_ACTION+'|'+PLANNING,t):return 'news'
- if re.search(FACILITY,t) and re.search(PHYSICAL_ACTION,t):return 'news'
+ if re.search(FACILITY,t) and re.search(PHYSICAL_ACTION,t):
+  if re.search(r'확보|설계|신설',t) and not re.search(r'부지|용지|토지|신축|증축|증설|건립|건설|착공|실시설계|기본설계|도로\s*신설|철도\s*신설|조성|확장|매립|짓고|짓는다|짓기로',t):return 'review'
+  return 'news'
  return 'review' if re.search(PROJECT,t) else 'excluded'
 def classify(t,desc=''):
  status=headline_gate(t)
@@ -96,7 +98,7 @@ def notice_numbers(title):
  return frozenset((year,int(number)) for year,number in re.findall(
   r'(?:고시|공고)(?:\s*번호)?\s*[:：]?\s*제?\s*(20\d{2})\s*[-–—－]\s*(\d+)\s*호?',title))
 
-def similar(a,b):
+def legacy_similar(a,b):
  na,nb=notice_numbers(a['title']),notice_numbers(b['title'])
  if na or nb:
   # Official numbers are not globally unique; preserve separate issuer/source records.
@@ -116,6 +118,42 @@ def similar(a,b):
  if not a['branches'] or not b['branches']:return False
  g,h=set(zip(x,x[1:])),set(zip(y,y[1:]));return min(len(g),len(h))>=8 and 2*len(g&h)/(len(g)+len(h))>=.72
 
+# Named project identity and concrete milestone; do not combine unrelated projects
+# merely because they share three generic words such as 지역/사업/추진.
+def project_identity(t):
+ compact=norm(t)
+ if '북항' in compact and '아레나' in compact:return '부산북항돔아레나'
+ if '울산' in compact and '데이터센터' in compact:return '울산AI데이터센터'
+ return ''
+
+def milestone(t):
+ patterns=[('후보선정',r'후보지\s*선정'),('후보검토',r'후보지\s*검토'),('보상',r'토지\s*보상|용지\s*매입|토지\s*매입|편입토지'),('착공',r'착공'),('계약',r'수의계약|공사\s*수주|공사\s*계약|시공사\s*선정'),('인허가',r'인허가|건축\s*허가|실시계획\s*인가|입주규제'),('설계',r'실시설계|기본설계'),('예산',r'국비|예산\s*확보'),('중단변경',r'취소|철회|중단|연기|변경'),('계획확정',r'계획\s*확정|계획\s*승인')]
+ return frozenset(k for k,p in patterns if re.search(p,t)) or frozenset({'계획논의'})
+
+def similar(a,b):
+ x,y=a['title'],b['title']; ix,iy=project_identity(x),project_identity(y)
+ if ix==iy=='울산AI데이터센터':
+  sites=r'미포산단|미포국가산단|온산산단|온산국가산단|다운지구|울주군|울산\s*북구|울산\s*중구'
+  site=lambda t:{re.sub(r'국가|\s','',v) for v in re.findall(sites,t)}
+  sx,sy=site(x),site(y)
+  if sx and sy and sx.isdisjoint(sy):return False
+ if legacy_similar(a,b):return True
+ if notice_numbers(a['title']) or notice_numbers(b['title']):return False
+ if not a['date'] or not b['date'] or abs((dt.date.fromisoformat(a['date'])-dt.date.fromisoformat(b['date'])).days)>3:return False
+ if not set(a['branches'])&set(b['branches']):return False
+ if milestone(a['title'])!=milestone(b['title']):return False
+ x,y=a['title'],b['title']; ix,iy=project_identity(x),project_identity(y)
+ # Amounts and regional totals often differ across reports of the same named project.
+ if re.findall(r'\d+\s*(?:단계|차|구역|지구)',x)!=re.findall(r'\d+\s*(?:단계|차|구역|지구)',y):return False
+ if ix and ix==iy:return True
+ if a['source']==b['source']:return False
+ stage_terms=r'착공|보상|인가|공모|협약|설계|지정|계약|매입|수용|편입|심의|승인|취소|철회|중단|재개|연기|변경|확정|타당성|후보지|구상|선정'
+ if set(re.findall(stage_terms,x))!=set(re.findall(stage_terms,y)):return False
+ stop={'부산','울산','사업','추진','건립','조성','개발','건설','본격','계획','확보','공사','신규','관련','논의','검토','산업단지','일반산업단지','공동주택'}
+ def words(t):return {w for w in re.findall(r'[가-힣A-Za-z0-9]+',t) if len(w)>=2 and w not in stop and not w.isdigit()}
+ wx,wy=words(x),words(y)
+ return len(wx&wy)>=3 and len(wx&wy)/max(1,min(len(wx),len(wy)))>=.6
+
 def publisher_priority(x):
  # Domain corroboration outranks source labels; Google relay labels are not original verification.
  host=urlsplit(x['url']).hostname or ''
@@ -124,10 +162,11 @@ def publisher_priority(x):
  if x['source'] in MEDIA.values():return 2 if host=='news.google.com' else 1
  return 0
 
-def group(items):
+def group(items, matcher=None):
+ matcher=matcher or similar
  out=[]
  for a in sorted(items,key=lambda x:(publisher_priority(x),x['date'],x['url']),reverse=True):
-  match=next((b for b in out if a['kind']==b['kind']=='news' and a['status']==b['status']=='news' and similar(a,dict(b,branches=b['member_branches']))),None)
+  match=next((b for b in out if a['kind']==b['kind']=='news' and a['status']==b['status']=='news' and matcher(a,dict(b,branches=b['member_branches']))),None)
   if match:
    match['related'].append(a);match['branches']=sorted(set(match['branches']+a['branches']))
    match['common']=match['common'] or a['common'] or len(match['branches'])>1
@@ -341,7 +380,7 @@ def rss_description(value,source):
  if re.search(r'<(?:a|ol|ul|li)\b',value or '',re.I):return ''
  return clean(value)
 
-OUTSIDE=r'서울|인천|대전|(?<!해운)대구|광주광역시|세종|제주|경기도|강원도|충청남도|충청북도|전라남도|전라북도|경상북도|경상남도|창원|김해|양산|진주|함안|포항|수원|성남|용인|고양|천안|청주|전주|여수|순천|베트남|세르비아|미국|일본|중국|해외'
+OUTSIDE=r'당진|서울|인천|대전|(?<!해운)대구|광주광역시|세종|제주|경기도|강원도|충청남도|충청북도|전라남도|전라북도|경상북도|경상남도|창원|김해|양산|진주|함안|포항|수원|성남|용인|고양|천안|청주|전주|여수|순천|베트남|세르비아|미국|일본|중국|해외'
 LOCAL=r'부산|울산|기장군|울주군|가덕도|가덕신공항|에코델타|오시리아|미포산단|강동관광단지|동부산관광단지|해운대구|부산진구|사하구|영도구|사상구|동래구|금정구|연제구|수영구|정관읍|일광읍|온산읍|언양읍|범서읍|다운지구'
 def local_status(title,desc,bs,status):
  if status=='excluded':return status
@@ -349,6 +388,7 @@ def local_status(title,desc,bs,status):
  if external:
   # Distinguish an explicitly named non-local company's origin from the project site.
   if local and all(m.end()<local.start() and re.match(r'\s*(?:소재\s*)?(?:기업|업체|건설사|시행사|본사)',title[m.end():]) for m in external):return status
+  if local and project_identity(title)=='울산AI데이터센터' and all(m.group()=='당진' for m in external):return status
   if local or re.search(LOCAL,desc):return 'review'
   return 'excluded'
  if not local:return 'review'
@@ -597,14 +637,14 @@ def direct_configured():
 
 SNAPSHOT_VERSION = 97
 
-def validate_snapshot(payload,day):
+def validate_snapshot(payload,day,*,allow_legacy_group=False):
  # Validate publication as a whole before replacing the last good snapshot.
  if not isinstance(payload,dict) or payload.get('version')!=SNAPSHOT_VERSION or payload.get('retention_date')!=day.isoformat():raise ValueError('invalid retention date')
  raw=payload.get('raw');items=payload.get('items')
  if not isinstance(raw,list) or not isinstance(items,list):raise ValueError('invalid snapshot arrays')
  normalized=normalize_rows(raw,day)
  if len(normalized)!=len(raw) or any(not isinstance(x,dict) or normalized.get(x.get('id'))!=x for x in raw):raise ValueError('invalid or duplicate raw records')
- if group(raw)!=items:raise ValueError('publication grouping mismatch')
+ if group(raw)!=items and not (allow_legacy_group and group(raw,legacy_similar)==items):raise ValueError('publication grouping mismatch')
  diagnostics=payload.get('diagnostics')
  if isinstance(diagnostics,list) and any(isinstance(d,dict) and d.get('kind')=='direct' and d.get('query')!='authorized feed (URL omitted)' for d in diagnostics):raise ValueError('private feed URL in publication')
  if not isinstance(diagnostics,list) or clean_diagnostics(diagnostics)!=diagnostics or coverage_summary(diagnostics)!=payload.get('coverage'):raise ValueError('invalid diagnostics')
@@ -651,7 +691,7 @@ def check_prior(old, *, remote=False):
   if 'retention_date' in old:
    retained=dt.date.fromisoformat(old['retention_date'])
    if retained>now().date():raise ValueError('future previous snapshot')
-   validate_snapshot(old,retained)
+   validate_snapshot(old,retained,allow_legacy_group=True)
   elif old['raw'] or old.get('items') or old.get('attempt') or old.get('last_success'):
    raise ValueError('incomplete current snapshot')
  return old

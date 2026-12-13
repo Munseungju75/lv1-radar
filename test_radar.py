@@ -1288,3 +1288,57 @@ class SalesPrecisionRegression(unittest.TestCase):
    self.assertEqual([x['title'] for x in payload['items'] if x['status']=='news'],['부산 강서구 공장 신축'])
    self.assertTrue(c.validate_snapshot(payload,day))
    self.assertEqual(sum(x['status']=='excluded' for x in payload['raw']),4)
+
+class ActualFeedbackQuality(unittest.TestCase):
+ def rec(self,t,i=0,source='신문'):
+  return c.record(t,source,f'https://example.com/feedback/{i}','2026-12-10','news')
+ def test_marked_irrelevant_headlines(self):
+  titles=[
+   '부산 북구, 국비 3억 9천만원 확보…20년 묵은 만덕 백양생활체육관 전면 새 단장',
+   '부산 기장 방사선산단 중심 바이오 생태계 조성…추진단 발족',
+   '부울경 14개 시민단체 가덕도신공항 특별법 개정·신속착공 촉구',
+   '부산 북항재개발사업 주요성과·추진상황 공유, 미래 발전방향 모색',
+   '울산항만공사, 건강한 일터 조성 위한 멘탈케어박람회 개최',
+   '부산시 의회,기업유치 및 산업단지활성화 특위, 산업현장 목소리 듣고 정책 개선 과제 발굴',
+   '부산교육청, 교육행정직원과 AI 시대 미래학교 설계한다',
+   '부산 북구 자활센터, 음식점·편의점 사업단 신설',
+   '수정3구역 재개발정비사업 조합설립추진위원회, 부산 동구 수정1동에 사랑의 백미 기탁',
+   '부산대학교병원 미래화 사업, 2027년도 국비 확보로 추진 탄력',
+   '울산교육청, 건강한 학교 운동부 문화 조성',
+   '부산 북구, 쾌적한 공원환경 조성 위한 만덕동 하늘공원 정비사업 완료',
+   '부산시, 낙동강미래전략국 신설…분산된 낙동강 관광·공원 정책 일원화',
+   '벼랑 끝 부산건설업계 가덕신공항 등 공공사업 참여폭 확대를',
+   '가덕도신공항 건설 때 지역 주민 의견 최대한 수렴',
+   '부산시설공단, 주요 관문·공원 일원에 겨울 경관 조성',
+   '가덕도신공항건설공단, 환경영향평가 주민 의견 청취',
+   '부산교육청, 학교 안전망 강화·미래 교원 확보 투트랙',
+   '울산 울주군노사공감센터, 노사민정 공감 워크숍…상생의 노사문화 조성',
+   '가덕도신공항건설공단, 환경평가 주민 의견 수렴…내년 상반기 본안 제출',
+   '부산시, 도시철도 안전관리 실태 현장점검…시민 안전 확보 총력']
+  for i,t in enumerate(titles):
+   with self.subTest(title=t):
+    r=self.rec(t,i);self.assertEqual(r['status'],'excluded');r['status']='news';self.assertEqual(c.apply_precision(r)['status'],'excluded')
+ def test_arena_same_event(self):
+  titles=['부산 북항 돔 아레나 건립 본격 논의…환승센터 정상화도 과제','[부산소식] 북항 돔 아레나 건립·재개발 방향 논의 등','부산 북항 재개발 새 전환점…북항 돔 아레나 건립 본격화, 미래 성장전략 모색','부산 북항 랜드마크 부지에 돔 아레나 추진…북항재개발 새 방향 모색','부산 북항 돔 아레나 건립 추진상황 공유…환승센터 기능 논의','부산시, 북항재개발 미래전략 모색…돔 아레나 건립 논의 본격화','북항 랜드마크 부지 돔 아레나 유치 본격화…부산시, 시민·전문가와 미래전략 논의']
+  rows=[self.rec(t,i,'부산일보' if i==0 else f'신문{i}') for i,t in enumerate(titles)]
+  self.assertTrue(all(r['status']=='news' for r in rows));groups=c.group(rows);self.assertEqual(len(groups),1);self.assertEqual(len(groups[0]['related']),6);self.assertEqual(groups[0]['source'],'부산일보')
+ def test_data_center_same_event(self):
+  titles=['7조 투자 울산AI데이터센터 인허가 빨라진다','정부, 울산 미포산단 7조원 AI 데이터센터 인허가 신속 처리 지원','당진·울산 AI 데이터센터 14조 투자 속도…산단 입주규제·인허가 개선','당진·울산 14조 AI 데이터센터 건립 속도낸다…당진 입주규제 완화']
+  rows=[self.rec(t,i,'경상일보' if i==0 else f'신문{i}') for i,t in enumerate(titles)]
+  self.assertTrue(all(r['status']=='news' for r in rows));groups=c.group(rows);self.assertEqual(len(groups),1);self.assertEqual(len(groups[0]['related']),3);self.assertEqual(groups[0]['source'],'경상일보')
+ def test_new_stage_and_distinct_sites(self):
+  for a,b in [('부산 북항 돔 아레나 건립 논의','부산 북항 돔 아레나 착공'),('울산 미포산단 AI 데이터센터 인허가','울산 온산산단 AI 데이터센터 인허가'),('부산 북항 돔 아레나 1단계 착공','부산 북항 돔 아레나 2단계 착공')]:
+   with self.subTest(a=a,b=b):self.assertFalse(c.similar(self.rec(a,1,'신문A'),self.rec(b,2,'신문B')))
+ def test_three_informative_words(self):
+  a=self.rec('울산 자동차 미래 모빌리티 산업단지 조성 추진',1,'신문A');b=self.rec('울산 자동차 미래 모빌리티 산업단지 개발 본격 추진',2,'신문B')
+  self.assertTrue(c.similar(a,b))
+ def test_old_group_migration(self):
+  day=dt.date(2026,12,10);rows=[self.rec('부산 북항 돔 아레나 건립 논의',1,'신문A'),self.rec('부산 북항 랜드마크 부지 돔 아레나 유치 본격화',2,'신문B')]
+  for r in rows:r['first_seen']=day.isoformat()
+  raw=list(c.normalize_rows(rows,day).values());old=dict(version=c.SNAPSHOT_VERSION,retention_date=day.isoformat(),raw=raw,items=c.group(raw,c.legacy_similar),diagnostics=[],coverage=[])
+  self.assertEqual(len(old['items']),2);self.assertEqual(len(c.group(raw)),1)
+  self.assertTrue(c.validate_snapshot(old,day,allow_legacy_group=True))
+  with self.assertRaises(ValueError):c.validate_snapshot(old,day)
+ def test_keep_real_construction_examples(self):
+  for t in ['부산 중구, 실내수영장 갖춘 국민체육센터 건립에 70억 확보','새 체육관 짓고 낡은 잔디 바꾸고…기장군, 생활체육 국비 46억 확보','기장군, 생활체육공원 조성 속도…국비 46억 7300만 원 확보','가덕도신공항 부지 조성 공사 수의계약 드디어 눈앞에','울산 자동차 일반산업단지 조성공사 수주','울산시, 동구 월봉사에 전통문화체험관 건립','울산시, 어린이 치료 특화 공공병원 건립 본격 추진']:
+   with self.subTest(t=t):self.assertEqual(self.rec(t)['status'],'news')
