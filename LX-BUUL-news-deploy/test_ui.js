@@ -1,0 +1,103 @@
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const s=fs.readFileSync('site/index.html','utf8').split('<script>')[1].split('</script>')[0];
+new Function(s); // syntax only; no browser API execution
+const activeGroups=new Function('valid',s.slice(s.indexOf('function activeGroups'),s.indexOf('function render'))+';return activeGroups') (i=>i.date>='2026-12-07'&&i.date<='2026-12-13');
+const a={date:'2026-12-06',branches:['울산'],common:false,related:[{date:'2026-12-12',branches:['기장'],common:false,title:'후속 기사'}]};
+const r=activeGroups([a]);assert.equal(r.length,1);assert.equal(r[0].title,'후속 기사');assert.deepEqual(r[0].branches,['기장']);assert.equal(activeGroups([{date:'2026-12-06',related:[]}]).length,0);assert.equal(a.related.length,1);console.log('UI logic tests: PASS');
+
+const scoped={date:"2026-12-12",branches:["울산","기장"],common:true,member_branches:["울산"],member_common:false,related:[{date:"2026-12-06",branches:["기장"],common:false}]};assert.deepEqual(activeGroups([scoped])[0].branches,["울산"]);assert.equal(activeGroups([scoped])[0].common,false);console.log("Expired scope removal: PASS");
+const valid=new Function('start','today',s.slice(s.indexOf('function valid('),s.indexOf('function eventToday'))+';return valid')('2026-02-23','2026-03-01');
+assert.equal(valid({date:'2026-02-28'}),true);assert.equal(valid({date:'2026-02-30'}),false);assert.equal(valid({date:'20260228'}),false);assert.equal(valid({date:'2026-02-28',date_basis:'naver_provided'}),false);console.log('Strict calendar date: PASS');
+
+assert.equal(valid({kind:'cafe',date:'2026-02-28'}),false);assert.equal(valid({kind:'cafe',date:'2026-02-28',date_basis:'original_verified'}),true);console.log('Verified cafe retention: PASS');
+
+const latestDate=new Function('valid',s.slice(s.indexOf('function latestDate'),s.indexOf('function render'))+';return latestDate')(i=>i.date>='2026-12-07'&&i.date<='2026-12-13');
+assert.equal(latestDate({date:'2026-12-08',related:[{date:'2026-12-12'},{date:'2026-12-14'}]}),'2026-12-12');console.log('Latest related publication sort: PASS');
+
+const snapshotValid=new Function(s.slice(s.indexOf('function snapshotValid'),s.indexOf('let loading=false'))+';return snapshotValid')();
+const row={title:'사업',source:'신문',url:'https://example.com/a',date:'2026-12-12',kind:'news',status:'news',branches:['울산'],common:false};
+assert.equal(snapshotValid({version:58,items:[row]}),true);assert.equal(snapshotValid({version:58,items:[null]}),false);assert.equal(snapshotValid({version:58,items:[{...row,related:[null]}]}),false);assert.equal(snapshotValid({version:58,items:[],diagnostics:{}}),false);console.log('Snapshot validation: PASS');
+
+assert.equal(snapshotValid({version:60,items:[row]}),true);assert.equal(snapshotValid({version:60,items:[{...row,member_branches:'울산'}]}),false);assert.equal(snapshotValid({version:60,items:[{...row,member_common:'false'}]}),false);console.log('Grouped scope schema: PASS');
+assert.equal(snapshotValid({version:61,items:[row]}),true);console.log('v61 snapshot compatibility: PASS');
+assert.equal(snapshotValid({version:62,items:[row]}),true);console.log('v62 snapshot compatibility: PASS');
+
+assert.equal(snapshotValid({version:63,items:[row]}),true);console.log('v63 snapshot compatibility: PASS');
+
+assert.equal(snapshotValid({version:64,items:[row]}),true);
+const staleSnapshot=new Function(s.slice(s.indexOf('function staleSnapshot'),s.indexOf('let loading=false'))+';return staleSnapshot')();
+const old={attempt:'2026-12-12T08:00:00+09:00'};
+assert.equal(staleSnapshot(old,{attempt:null}),true);assert.equal(staleSnapshot(old,{attempt:'invalid'}),true);assert.equal(staleSnapshot(old,{attempt:'2026-12-11T08:00:00+09:00'}),true);assert.equal(staleSnapshot(old,{attempt:'2026-12-12T18:00:00+09:00'}),false);assert.equal(staleSnapshot({},old),false);console.log('Snapshot freshness: PASS');
+
+assert.equal(snapshotValid({version:65,items:[row]}),true);console.log('v65 snapshot compatibility: PASS');
+
+assert.equal(snapshotValid({version:66,items:[row]}),true);assert.equal(staleSnapshot({...old,retention_date:'2026-12-13'},{...old,retention_date:'2026-12-12'}),true);assert.equal(staleSnapshot({...old,retention_date:'2026-12-12'},{...old,retention_date:'2026-12-13'}),false);console.log('v66 retention freshness: PASS');
+
+assert.equal(snapshotValid({version:67,items:[row]}),true);console.log("v67 compatibility: PASS");
+
+assert.equal(snapshotValid({version:68,items:[row]}),true);console.log("v68 compatibility: PASS");
+
+assert.equal(snapshotValid({version:69,items:[row]}),true);console.log("v69 compatibility: PASS");
+
+assert.equal(snapshotValid({version:70,items:[row]}),true);assert.equal(valid({date:'2026-02-28',date_basis:'unknown'}),false);assert.equal(staleSnapshot({...old,retention_date:'2026-12-12'},old),true);console.log('v70 date evidence and retention guard: PASS');
+
+assert.equal(snapshotValid({version:71,items:[row]}),true);console.log('v71 snapshot compatibility: PASS');
+
+assert.equal(snapshotValid({version:72,items:[row]}),true);console.log('v72 snapshot compatibility: PASS');
+
+assert.equal(snapshotValid({version:73,items:[row]}),true);console.log("v73 compatibility: PASS");
+
+assert.equal(snapshotValid({version:74,items:[row]}),true);console.log('v74 compatibility: PASS');
+
+assert.equal(snapshotValid({version:75,items:[row]}),true);console.log('v75 compatibility: PASS');
+
+assert.equal(snapshotValid({version:76,items:[row]}),true);console.log('v76 compatibility: PASS');
+
+assert.equal(snapshotValid({version:77,items:[row]}),true);console.log('v77 compatibility: PASS');
+
+assert.equal(snapshotValid({version:78,items:[row]}),true);console.log('v78 compatibility: PASS');
+
+assert.equal(snapshotValid({version:79,items:[row]}),true);console.log("v79 compatibility: PASS");
+
+assert.equal(snapshotValid({version:80,items:[row]}),true);console.log("v80 compatibility: PASS");
+
+assert.equal(snapshotValid({version:81,items:[row]}),true);console.log("v81 compatibility: PASS");
+
+assert.equal(snapshotValid({version:82,items:[row]}),true);console.log('v82 compatibility: PASS');
+
+assert.equal(snapshotValid({version:83,items:[row]}),true);console.log('v83 compatibility: PASS');
+
+assert.equal(snapshotValid({version:84,items:[row]}),true);console.log('v84 compatibility: PASS');
+assert.equal(snapshotValid({version:85,items:[row]}),true);console.log('v85 compatibility: PASS');
+
+assert.equal(snapshotValid({version:86,items:[row]}),true);console.log('v86 compatibility: PASS');
+
+assert.equal(snapshotValid({version:87,items:[row]}),true);console.log('v87 compatibility: PASS');
+
+assert.equal(snapshotValid({version:88,items:[row]}),true);console.log('v88 compatibility: PASS');
+
+assert.equal(snapshotValid({version:89,items:[row]}),true);console.log('v89 compatibility: PASS');
+
+assert.equal(snapshotValid({version:90,items:[row]}),true);console.log('v90 compatibility: PASS');
+
+assert.equal(snapshotValid({version:91,items:[row]}),true);console.log('v91 compatibility: PASS');
+
+assert.equal(snapshotValid({version:92,items:[row]}),true);console.log('v92 compatibility: PASS');
+
+assert.equal(snapshotValid({version:93,items:[row]}),true);console.log('v93 compatibility: PASS');
+
+assert.equal(snapshotValid({version:94,items:[row]}),true);console.log('v94 compatibility: PASS');
+
+assert.equal(snapshotValid({version:95,items:[row]}),true);console.log('v95 compatibility: PASS');
+
+assert.equal(snapshotValid({version:96,items:[row]}),true);console.log('v96 compatibility: PASS');
+
+assert.equal(snapshotValid({version:97,items:[row]}),true);console.log('v97 compatibility: PASS');
+
+const futureSnapshot=new Function(s.slice(s.indexOf('function futureSnapshot'),s.indexOf('let loading=false'))+';return futureSnapshot')();
+const currentTime=Date.parse('2026-12-13T08:00:00+09:00');
+assert.equal(futureSnapshot({retention_date:'2026-12-14'},'2026-12-13',currentTime),true);
+assert.equal(futureSnapshot({attempt:'2026-12-13T09:00:00+09:00'},'2026-12-13',currentTime),true);
+assert.equal(futureSnapshot({last_success:'2026-12-13T08:04:00+09:00'},'2026-12-13',currentTime),false);
+assert.equal(futureSnapshot({retention_date:'2026-12-13',attempt:null},'2026-12-13',currentTime),false);
+console.log('Future snapshot guard: PASS');
