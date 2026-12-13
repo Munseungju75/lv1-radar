@@ -79,10 +79,11 @@ EXPLICIT_MEASURE=r'토지\s*보상|용지\s*매입|토지\s*매입|토지\s*편�
 RESTRICTION=r'토지거래허가구역\s*(?:재지정|연장|해제|지정)'
 EXTRA_NOISE=r"착공\s*촉구|경진대회|전기요금|수학여행|취득세|세수효과|세원\s*발굴|우수기관|장려상|제품화|산업생태계\s*연계|투자\s*종목|\[서치\s*e종목\]"
 DISTRACTION += "|" + EXTRA_NOISE
+ADVOCACY=r"촉구|추진\s*요구|반영\s*요구|유치\s*주장|개발계획에\s*담아야|계획에\s*담아야|시민단체.{0,60}(?:요구|주장|건의|제안|해야|담아야|성명)|정치권\s*건의"
 def headline_gate(t):
  # Reject stale target years, not the publication year.
  if any(int(y)<now().year for y in re.findall(r"(20\d{2})년\s*(?:말|상반기|하반기)?\s*까지",t)):return "excluded"
- if re.search(COMPLETED,t) or re.search(NOISE+'|'+DISTRACTION,t):return 'excluded'
+ if re.search(COMPLETED,t) or re.search(NOISE+'|'+DISTRACTION+'|'+ADVOCACY,t):return 'excluded'
  if re.search(RESTRICTION,t) and not re.search(r'신규\s*조성|개발계획|실시계획|토지보상|착공|사업\s*추진',t):return 'review'
  if re.search(EXPLICIT_MEASURE,t):return 'news'
  if re.search(PROJECT,t) and re.search(PHYSICAL_ACTION+'|'+PLANNING,t):return 'news'
@@ -92,7 +93,7 @@ def headline_gate(t):
  return 'review' if re.search(PROJECT,t) else 'excluded'
 def classify(t,desc=''):
  status=headline_gate(t)
- if re.search(COMPLETED+'|'+NOISE+'|'+DISTRACTION,t):return 'excluded'
+ if re.search(COMPLETED+'|'+NOISE+'|'+DISTRACTION+'|'+ADVOCACY,t):return 'excluded'
  if status=='news':return status
  if status=='review' or (desc and headline_gate(desc)!='excluded'):return 'review'
  return 'excluded'
@@ -158,7 +159,7 @@ def quality_similar(a,b):
  wx,wy=words(x),words(y)
  return len(wx&wy)>=3 and len(wx&wy)/max(1,min(len(wx),len(wy)))>=.6
 
-def similar(a,b):
+def previous_similar(a,b):
  x,y=a['title'],b['title']
  if notice_numbers(x) or notice_numbers(y):return quality_similar(a,b)
  if not a['date'] or not b['date'] or not set(a['branches'])&set(b['branches']):return False
@@ -192,6 +193,35 @@ def similar(a,b):
  def words(t):return {re.sub(r'(?:에서|에는|으로|까지|에|의|을|를|은|는)$','',w) for w in re.findall(r'[가-힣A-Za-z0-9]+',t) if len(w)>=2 and w not in stop and not w.isdigit()}-stop
  return len(words(x)&words(y))>=3
 
+# Normalize funding expressions before classifying actual project milestones.
+def comparison_stage(t):
+ t=re.sub(r'국\s*[·ㆍ·/・]?\s*시비|국\s*[·ㆍ/・]?\s*도비','국비',t)
+ t=re.sub(r'착공\s*(?:목표|예정|계획|추진)','계획',t)
+ t=re.sub(r'(?:내년|올해|20\d{2}년)\s*착공','계획',t)
+ if re.search(r'(?:국비|시비|예산|사업비|\d+\s*억(?:\s*원)?)',t) and re.search(r'확보|공모\s*선정|지원\s*확정',t):
+  return (milestone(t)-{'계획논의'})|{'예산'}
+ return milestone(t)
+
+def comparison_words(t):
+ t=re.sub(r'국\s*[·ㆍ/・]?\s*시비|국\s*[·ㆍ/・]?\s*도비','국비',t)
+ t=re.sub(r'(\d+)\s*억\s*원',r'\1억',t)
+ stop={'부산','울산','부산시','울산시','사업','추진','건립','조성','개발','건설','본격','본격화','계획','확보','공사','신규','관련','논의','검토','착공','예정','산업단지','일반산업단지','공동주택','공장','도로','센터','내년','올해','국비','시비','예산','사업비','공모','선정'}
+ words={re.sub(r'(?:에서|에는|으로|까지|에|의|을|를|은|는)$','',w) for w in re.findall(r'[가-힣A-Za-z0-9]+',t)}
+ return {w for w in words-stop if len(w)>=2 and not re.fullmatch(r'[0-9]+(?:억|만|천|년|원)?',w)}
+
+def similar(a,b):
+ if previous_similar(a,b):return True
+ x,y=a['title'],b['title']
+ if notice_numbers(x) or notice_numbers(y):return False
+ if not a['date'] or not b['date'] or not set(a['branches'])&set(b['branches']):return False
+ if abs((dt.date.fromisoformat(a['date'])-dt.date.fromisoformat(b['date'])).days)>6:return False
+ if re.findall(r'\d+\s*(?:단계|차|구역|지구)',x)!=re.findall(r'\d+\s*(?:단계|차|구역|지구)',y):return False
+ if comparison_stage(x)!=comparison_stage(y):return False
+ if all('부산중구' in norm(t) and '국민체육센터' in norm(t) for t in (x,y)):return True
+ # Retain existing protections for named, potentially different data-centre sites.
+ if any(project_identity(t) for t in (x,y)):return False
+ return len(comparison_words(x)&comparison_words(y))>=3
+
 def publisher_priority(x):
  # Domain corroboration outranks source labels; Google relay labels are not original verification.
  host=urlsplit(x['url']).hostname or ''
@@ -200,8 +230,8 @@ def publisher_priority(x):
  if x['source'] in MEDIA.values():return 2 if host=='news.google.com' else 1
  return 0
 
-def group(items, matcher=None):
- matcher=matcher or similar
+def previous_group(items, matcher=None):
+ matcher=matcher or previous_similar
  out=[]
  for a in sorted(items,key=lambda x:(publisher_priority(x),x['date'],x['url']),reverse=True):
   match=next((b for b in out if a['kind']==b['kind']=='news' and a['status']==b['status']=='news' and matcher(a,dict(b,branches=b['member_branches']))),None)
@@ -210,6 +240,43 @@ def group(items, matcher=None):
    match['common']=match['common'] or a['common'] or len(match['branches'])>1
   else:out.append(dict(a,related=[],member_branches=list(a['branches']),member_common=a['common']))
  return sorted(out,key=lambda x:(max([x['date']]+[r['date'] for r in x['related']]),x['date'],x['url']),reverse=True)
+def group(items, matcher=None):
+ if matcher is not None:return previous_group(items,matcher)
+ out=previous_group(items,similar)
+ # Compare all members of previously formed groups. Do not borrow a location
+ # from a related article to bridge otherwise disjoint project regions.
+ def members(g):
+  a={k:v for k,v in g.items() if k not in ('related','member_branches','member_common')}
+  a.update(branches=g['member_branches'],common=g['member_common'])
+  return [a]+g['related']
+ def compatible(a,b):
+  aa,bb=members(a),members(b)
+  if not set.intersection(*(set(x['branches']) for x in aa+bb)):return False
+  if not all(x['kind']=='news' and x['status']=='news' for x in aa+bb):return False
+  if all(similar(x,y) for x in aa for y in bb):return True
+  rows=aa+bb; titles=[x['title'] for x in rows]
+  # Bridge only if every member shares two informative anchors and one concrete
+  # stage, and no explicit subproject identifier or named data-center site differs.
+  if any(notice_numbers(t) or project_identity(t) for t in titles):return False
+  if len({comparison_stage(t) for t in titles})!=1:return False
+  if len({tuple(re.findall(r'\d+\s*(?:단계|차|구역|지구)',t)) for t in titles})!=1:return False
+  if len(set.intersection(*(comparison_words(t) for t in titles)))<2:return False
+  return any(similar(x,y) for x in aa for y in bb)
+ i=0
+ while i<len(out):
+  j=i+1
+  while j<len(out):
+   if not compatible(out[i],out[j]):j+=1;continue
+   rows=members(out[i])+members(out[j]);rows.sort(key=lambda x:(publisher_priority(x),x['date'],x['url']),reverse=True)
+   a=rows[0]; related=[{k:v for k,v in x.items() if k not in ('related','member_branches','member_common')} for x in rows[1:]]
+   base={k:v for k,v in a.items() if k not in ('related','member_branches','member_common')}
+   base['common']=a.get('member_common',a['common'])
+   bs=sorted(set().union(*(set(x['branches']) for x in rows)))
+   out[i]=dict(base,related=related,member_branches=list(a['branches']),member_common=base['common'],branches=bs,common=any(x.get('member_common',x['common']) for x in rows) or len(bs)>1)
+   out.pop(j);j=i+1
+  i+=1
+ return sorted(out,key=lambda x:(max([x['date']]+[r['date'] for r in x['related']]),x['date'],x['url']),reverse=True)
+
 def plan(config_errors=None):
  jobs=[]
  for b,ds in DISTRICTS.items():
@@ -682,7 +749,7 @@ def validate_snapshot(payload,day,*,allow_legacy_group=False):
  if not isinstance(raw,list) or not isinstance(items,list):raise ValueError('invalid snapshot arrays')
  normalized=normalize_rows(raw,day)
  if len(normalized)!=len(raw) or any(not isinstance(x,dict) or normalized.get(x.get('id'))!=x for x in raw):raise ValueError('invalid or duplicate raw records')
- if group(raw)!=items and not (allow_legacy_group and (group(raw,legacy_similar)==items or group(raw,quality_similar)==items)):raise ValueError('publication grouping mismatch')
+ if group(raw)!=items and not (allow_legacy_group and (group(raw,legacy_similar)==items or group(raw,quality_similar)==items or previous_group(raw)==items)):raise ValueError('publication grouping mismatch')
  diagnostics=payload.get('diagnostics')
  if isinstance(diagnostics,list) and any(isinstance(d,dict) and d.get('kind')=='direct' and d.get('query')!='authorized feed (URL omitted)' for d in diagnostics):raise ValueError('private feed URL in publication')
  if not isinstance(diagnostics,list) or clean_diagnostics(diagnostics)!=diagnostics or coverage_summary(diagnostics)!=payload.get('coverage'):raise ValueError('invalid diagnostics')

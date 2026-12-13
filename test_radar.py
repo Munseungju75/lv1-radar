@@ -1360,3 +1360,35 @@ class LatestFeedbackQuality(unittest.TestCase):
   for r in rows:r['first_seen']=r['date']
   raw=list(c.normalize_rows(rows,day).values());old=dict(version=c.SNAPSHOT_VERSION,retention_date=day.isoformat(),raw=raw,items=c.group(raw,c.quality_similar),diagnostics=[],coverage=[])
   self.assertEqual(len(old['items']),2);self.assertTrue(c.validate_snapshot(old,day,allow_legacy_group=True));self.assertEqual(len(c.group(raw)),1)
+
+class GroupFeedbackRegression(unittest.TestCase):
+ def row(self,t,i,source='신문',day='2026-12-10'):
+  return c.record(t,source,f'https://example.com/newfeedback/{i}',day,'news')
+ def test_junggu_funding_punctuation_and_old_groups(self):
+  day=dt.date(2026,12,13)
+  a=self.row('부산 중구 국민체육센터 건립 공모 선정, 국시비 70억 확보',1,'국제신문')
+  b=self.row('부산 중구, 국민체육센터 건립 국·시비 70억 원 확보…실내수영장 갖춘 생활체육 거점 조성 본격화',2,day='2026-12-12')
+  for r in (a,b):r['first_seen']=r['date']
+  raw=list(c.normalize_rows([a,b],day).values());self.assertEqual(len(c.previous_group(raw)),2)
+  old=dict(version=c.SNAPSHOT_VERSION,retention_date=day.isoformat(),raw=raw,items=c.previous_group(raw),diagnostics=[],coverage=[])
+  self.assertTrue(c.validate_snapshot(old,day,allow_legacy_group=True))
+  groups=c.group(raw);self.assertEqual(len(groups),1);self.assertEqual(groups[0]['source'],'국제신문');self.assertEqual(len(groups[0]['related']),1)
+  old['items']=groups;self.assertTrue(c.validate_snapshot(old,day))
+ def test_advocacy_and_migration(self):
+  for i,t in enumerate(['부울경시민단체 "가덕신공항 제2활주로, 공항개발계획에 담아야"','부산 시민단체 산업단지 조성 요구','울산 시민단체 공장 건립 촉구','부산 철도 건설 사업 반영 요구']):
+   r=self.row(t,i);self.assertEqual(r['status'],'excluded');r['status']='news';self.assertEqual(c.apply_precision(r)['status'],'excluded')
+ def test_funding_and_real_groundbreaking_distinct(self):
+  a=self.row('부산 중구 국민체육센터 건립 국·시비 70억 원 확보',1)
+  b=self.row('부산 중구 국민체육센터 건립 착공',2)
+  self.assertFalse(c.similar(a,b));self.assertEqual(len(c.group([a,b])),2)
+ def test_group_member_bridge(self):
+  rows=[self.row('울산 미래 모빌리티 자동차 산업단지 조성',1,'경상일보'),self.row('울산 친환경 산업단지 조성 미래 모빌리티',2,'울산신문'),self.row('울산 미래 모빌리티 자동차 친환경 산업단지 조성',3)]
+  self.assertEqual(len(c.previous_group(rows,c.similar)),2)
+  self.assertEqual(len(c.group(rows)),1)
+  self.assertEqual(len(c.group(rows)[0]['related']),2)
+  day=dt.date(2026,12,13)
+  for r in rows:r['first_seen']=r['date']
+  raw=list(c.normalize_rows(rows,day).values());groups=c.group(raw)
+  payload=dict(version=c.SNAPSHOT_VERSION,retention_date=day.isoformat(),raw=raw,items=groups,diagnostics=[],coverage=[])
+  self.assertTrue(c.validate_snapshot(payload,day))
+  self.assertEqual({r['id'] for g in groups for r in [g]+g['related']},{r['id'] for r in raw})
