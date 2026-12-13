@@ -1,0 +1,1263 @@
+import unittest,datetime as dt,json
+from unittest.mock import patch
+import collect as c
+class Radar(unittest.TestCase):
+ def test_plan(self):
+  self.assertEqual(sum(map(len,c.DISTRICTS.values())),21)
+  with patch.dict('os.environ',{},clear=True):self.assertEqual(len(c.plan()),204)
+ def test_dates(self):
+  day=dt.date(2026,12,12)
+  for d,result in [('2026-12-06',True),('2026-12-05',False),('2026-12-13',False),('',False)]:self.assertEqual(c.weekly(d,day),result)
+ def test_noise(self):
+  for t in ['김해공항 입구서 관광버스 인도 침범…신호기 넘어져 택시 2대 충격','김해공항 국제선 여객 10명중 6명 일본·대만 노선 이용','김해공항 관광버스 인도 침범…택시 덮쳐','김해국제공항서 인도 돌진한 관광버스']:self.assertEqual(c.classify(t),'excluded')
+  for t in ['김해공항 터미널 확장','울산 산업단지 착공','부산 북항 재개발 기본계획','기장군 공공청사 건립']:self.assertEqual(c.classify(t),'news')
+ def test_group(self):
+  def r(t,s,u):return c.record(t,s,'https://example.com/'+u,'2026-12-12','news')
+  rows=c.group([r('울산 산업단지 조성 착공','연합뉴스','1'),r('울산 산업단지 조성 착공','경상일보','2'),r('울산 산업단지 조성 준공','경상일보','3')]);self.assertEqual(len(rows),2);self.assertEqual(next(x for x in rows if x['related'])['source'],'경상일보')
+ def test_cafe(self):
+  a=c.record('울산 산단 조성','카페','https://cafe.naver.com/test/1','','cafe');self.assertEqual(a['status'],'review');self.assertFalse(a['date'])
+ def test_rss(self):
+  xml='<rss><channel>'+''.join(f'<item><title>울산 산업단지 조성 {i}</title><source>경상일보</source><link>https://example.com/{i}</link><pubDate>Sat, 12 Dec 2026 00:00:00 GMT</pubDate></item>' for i in range(15))+'</channel></rss>'
+  with patch.object(c,'get',return_value=xml.encode()):rows,cap=c.fetch(('rss','울산','test'),dt.date(2026,12,12));self.assertEqual(len(rows),15);self.assertFalse(cap)
+ def test_common(self):self.assertEqual(set(c.branches('부산 북항과 울산 산업단지')),{'부산중부','울산'})
+
+class Retention(unittest.TestCase):
+ def test_purge_nested_and_undated(self):
+  import tempfile,json
+  from pathlib import Path
+  day=dt.date(2026,12,12)
+  def row(d,n):return c.record('울산 산업단지 착공 '+n,'경상일보','https://example.com/'+n,d,'news')
+  good=row('2026-12-06','1');expired=row('2026-12-05','2');unknown=row('','3');future=row('2026-12-13','4')
+  good['related']=[expired]
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=dt.datetime(2026,12,12,tzinfo=c.KST)):
+   c.OUT.write_text(json.dumps(dict(raw=[good,expired,unknown,future],items=[good],attempt='old',last_success='old')))
+   out=c.purge();self.assertEqual([x['id'] for x in out['raw']],[good['id']]);self.assertEqual(out['items'][0]['related'],[]);self.assertEqual(out['attempt'],'old');self.assertNotIn(expired['id'],c.OUT.read_text())
+ def test_failure_retention(self):
+  import tempfile,json
+  from pathlib import Path
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=dt.datetime(2026,12,12,tzinfo=c.KST)),patch.object(c,'plan',return_value=[('rss','test','test')]),patch.object(c,'fetch',side_effect=OSError):
+   r=c.record('울산 산단 조성','경상일보','https://example.com/a','2026-12-12','news');c.OUT.write_text(json.dumps(dict(raw=[r],last_success='old')));c.run();out=json.loads(c.OUT.read_text());self.assertEqual(len(out['raw']),1);self.assertEqual(out['last_success'],'old');self.assertEqual(out['diagnostics'][0]['error'],'OSError')
+ def test_kst_boundary(self):
+  self.assertEqual(c.date('Fri, 11 Dec 2026 15:00:00 GMT'),'2026-12-12')
+ def test_cap_split(self):
+  import tempfile,json
+  from pathlib import Path
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=dt.datetime(2026,12,12,tzinfo=c.KST)),patch.object(c,'plan',return_value=[('rss','test','test when:8d')]),patch.object(c,'fetch',side_effect=[([],True)]+[([],False)]*7) as f:
+   c.run();self.assertEqual(f.call_count,8);self.assertFalse(json.loads(c.OUT.read_text())['diagnostics'][0]['cap'])
+
+
+class V42(unittest.TestCase):
+ def test_new_terms(self):
+  for title in ['울산 월봉사에 전통문화체험관 짓는다','부산 데이터센터 인허가 빨라진다','울산 신항 배후부지 확보']:
+   self.assertEqual(c.classify(title),'news')
+ def test_generic_action(self):
+  self.assertEqual(c.classify('부산시 복지사업 추진'),'excluded')
+ def test_aliases(self):
+  self.assertIn('기장',c.branches('오시리아 관광시설 조성'))
+  self.assertIn('부산동부',c.branches('반여동 도시재생 추진'))
+ def test_same_title_distinct_dates(self):
+  a=c.record('산업단지 착공','신문','https://example.com/1','2026-12-06','news')
+  b=c.record('산업단지 착공','신문','https://example.com/2','2026-12-12','news')
+  self.assertFalse(c.similar(a,b))
+ def test_rss_description(self):
+  xml=b'<rss><channel><item><title>test</title><source>news</source><link>https://example.com/a</link><pubDate>Sat, 12 Dec 2026 00:00:00 GMT</pubDate><description>'+ '울산 산업단지 착공'.encode()+b'</description></item></channel></rss>'
+  with patch.object(c,'get',return_value=xml):
+   rows,_=c.fetch(('rss','test','test'),dt.date(2026,12,12));self.assertEqual(rows[0]['status'],'review');self.assertIn('울산',rows[0]['branches'])
+
+class V43(unittest.TestCase):
+ def test_cafe_metadata(self):
+  from sources import cafe_date
+  u='https://cafe.naver.com/test/123'
+  p=f'<link rel="canonical" href="{u}"><meta property="article:published_time" content="2026-12-11T15:00:00Z">'
+  self.assertEqual(cafe_date(p,u),'2026-12-12')
+  self.assertEqual(cafe_date(p,u.replace('123','456')),'')
+  self.assertEqual(cafe_date(p+'<meta property="article:published_time" content="2026-12-10">',u),'')
+ def test_cafe_disabled(self):
+  with patch.dict('os.environ',{},clear=True):
+   c.verify_cafe.cache_clear();self.assertEqual(c.verify_cafe('https://cafe.naver.com/test/123'),'')
+ def test_audit(self):
+  from audit import audit
+  a=c.record('울산 산업단지 착공','경상일보','https://example.com/a','2026-12-12','news')
+  b=dict(a,title='울산 산업단지 준공',url='https://example.com/b')
+  r=audit([a,b],{'raw':[a],'items':[a]},dt.date(2026,12,12));self.assertEqual(r['sample_recall'],.5)
+ def test_authorized_feed(self):
+  with patch.dict('os.environ',{'RADAR_AUTHORIZED_FEEDS':'{"busan.com":"https://www.busan.com/approved.xml"}'},clear=True):
+   self.assertEqual(c.plan()[-1],('direct','부산일보','https://www.busan.com/approved.xml'))
+  with patch.dict('os.environ',{'RADAR_AUTHORIZED_FEEDS':'{"busan.com":"https://example.com/feed"}'},clear=True):
+   with self.assertRaises(ValueError):c.plan()
+
+class V44(unittest.TestCase):
+ def test_actual_headline_patterns(self):
+  for t in ['자동차 일반산단 건설공사 가시화','가덕신공항 2035년 개항 정부 계획 명시','울산시 강동관광단지 토지거래허가구역 재지정','미포산단 정비 내년 초 착공 차질']:
+   self.assertEqual(c.classify(t),'news')
+ def test_bad_url(self):
+  for u in ['https:///a','https://user:pass@example.com/a']:
+   self.assertIsNone(c.record('울산 개발','신문',u,'2026-12-12','news'))
+ def test_naver_date_provenance(self):
+  import json
+  data={'total':1,'items':[{'title':'울산 산업단지 착공','originallink':'https://example.com/a','pubDate':'Sat, 12 Dec 2026 00:00:00 GMT'}]}
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',return_value=json.dumps(data).encode()):
+   rows,_=c.fetch(('news','울산','test'),dt.date(2026,12,12));self.assertEqual(rows[0]['date_basis'],'naver_provided');self.assertEqual(rows[0]['status'],'review')
+ def test_cafe_budget_noise(self):
+  import json
+  data={'total':1,'items':[{'title':'울산 맛집','link':'https://cafe.naver.com/test/123'}]}
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',return_value=json.dumps(data).encode()),patch.object(c,'verify_cafe') as v:
+   c.fetch(('cafe','울산','test'),dt.date(2026,12,12));v.assert_not_called()
+
+class V45(unittest.TestCase):
+ def test_original_date(self):
+  from sources import article_date
+  u='https://www.busan.com/article?id=1'
+  page=f'<link rel="canonical" href="{u}"><meta property="article:published_time" content="2026-12-11T15:00:00Z">'
+  self.assertEqual(article_date(page,u),'2026-12-12')
+  self.assertEqual(article_date(page,u.replace('id=1','id=2')),'')
+  self.assertEqual(article_date(page+'<meta property="article:published_time" content="2026-12-10">',u),'')
+ def test_jsonld_graph(self):
+  from sources import article_date
+  import json
+  u='https://www.busan.com/article?id=1'
+  page=f'<link rel="canonical" href="{u}"><script type="application/ld+json">'+json.dumps({'@graph':[{'@type':['NewsArticle'],'url':u,'datePublished':'2026-12-11','dateModified':'2026-12-12'}]})+'</script>'
+  self.assertEqual(article_date(page,u),'2026-12-11')
+ def test_unverified_no_retention(self):
+  day=dt.date(2026,12,12)
+  self.assertFalse(c.eligible({'date':'2026-12-12','date_basis':'naver_provided'},day))
+ def test_verification_disabled(self):
+  with patch.dict('os.environ',{},clear=True),patch.object(c,'build_opener') as op:
+   c.verify_news.cache_clear();self.assertEqual(c.verify_news('https://www.busan.com/article?id=1'),'');op.assert_not_called()
+ def test_naver_original_date(self):
+  import json
+  data={'total':1,'items':[{'title':'부산 산업단지 착공','originallink':'https://www.busan.com/article?id=1','pubDate':'Sat, 12 Dec 2026 00:00:00 GMT'}]}
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',return_value=json.dumps(data).encode()),patch.object(c,'verify_news',return_value='2026-12-04'):
+   rows,_=c.fetch(('news','부산','test'),dt.date(2026,12,12));self.assertEqual(rows,[])
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',return_value=json.dumps(data).encode()),patch.object(c,'verify_news',return_value='2026-12-10'):
+   rows,_=c.fetch(('news','부산','test'),dt.date(2026,12,12));self.assertEqual(rows[0]['date'],'2026-12-10');self.assertEqual(rows[0]['date_basis'],'original_verified')
+ def test_audit_expired_related(self):
+  from audit import audit
+  a=c.record('울산 산업단지 착공','경상일보','https://example.com/a','2026-12-12','news')
+  b=dict(a,date='2026-12-12',date_basis='naver_provided',url='https://example.com/b',title='울산 산업단지 준공')
+  result=audit([b],{'raw':[b],'items':[dict(a,related=[b])]},dt.date(2026,12,12))
+  self.assertEqual(result['sample_recall'],0);self.assertEqual(result['sample_visible_rate'],0)
+class V46(unittest.TestCase):
+ def test_expired_correction_overrides_feed(self):
+  import tempfile,json
+  from pathlib import Path
+  day=dt.datetime(2026,12,12,tzinfo=c.KST)
+  a=c.record('울산 산단 조성','경상일보','https://example.com/a','2026-12-12','news')
+  expired=dict(a,date='2026-12-04',date_basis='original_verified')
+  for order in ([expired,a],[a,expired]):
+   with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=day),patch.object(c,'plan',return_value=[('rss','test','test')]),patch.object(c,'fetch',return_value=(order,False)):
+    c.OUT.write_text(json.dumps({'raw':[a]}));c.run();self.assertEqual(json.loads(c.OUT.read_text())['raw'],[])
+ def test_distinct_urls_preserved(self):
+  import tempfile
+  from pathlib import Path
+  a=c.record('울산 산업단지 착공','경상일보','https://example.com/a','2026-12-12','news')
+  b=c.record(a['title'],a['source'],'https://example.com/b',a['date'],'news')
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'):
+   out=c.publish({}, {a['id']:a,b['id']:b},[],None,None,False,dt.date(2026,12,12))
+   self.assertEqual(len(out['raw']),2);self.assertEqual(len(out['items']),1);self.assertEqual(len(out['items'][0]['related']),1)
+ def test_unknown_branches_not_fuzzy_merged(self):
+  a=c.record('산업단지 조성 기본계획 발표','신문','https://example.com/a','2026-12-12','news')
+  b=c.record('산업단지 조성 기본계획 발표 예정','신문','https://example.com/b','2026-12-12','news')
+  self.assertFalse(c.similar(a,b))
+ def test_diagnostics_accepted(self):
+  import tempfile,json
+  from pathlib import Path
+  a=c.record('울산 산업단지 착공','경상일보','https://example.com/a','2026-12-12','news')
+  b=dict(a,id='undated',date='')
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=dt.datetime(2026,12,12,tzinfo=c.KST)),patch.object(c,'plan',return_value=[('rss','test','test')]),patch.object(c,'fetch',return_value=([a,b],False)):
+   c.run();d=json.loads(c.OUT.read_text())['diagnostics'][0];self.assertEqual(d['accepted'],1);self.assertEqual(d['undated'],1)
+ def test_direct_nonstandard_port(self):
+  with patch.dict('os.environ',{'RADAR_AUTHORIZED_FEEDS':'{"busan.com":"https://www.busan.com:8443/feed"}'},clear=True):
+   with self.assertRaises(ValueError):c.plan()
+ def test_cafe_port(self):
+  from sources import cafe_identity
+  self.assertIsNone(cafe_identity('https://cafe.naver.com:8443/test/123'))
+ def test_audit_tracking_and_duplicates(self):
+  from audit import audit
+  a=c.record('울산 산단 착공','경상일보','https://www.example.com/a?id=1&utm_source=x','2026-12-12','news')
+  b=dict(a,url='https://example.com/a?id=1',title='다른 제목')
+  result=audit([b,b],{'raw':[a],'items':[a]},dt.date(2026,12,12))
+  self.assertEqual(result['sample_size'],1);self.assertEqual(result['sample_recall'],1)
+class V47(unittest.TestCase):
+ def test_tracking_dedup_and_evidence(self):
+  a=c.record('울산 산단 착공','경상일보','https://example.com/a?idx=1&utm_source=x','2026-12-10','news')
+  b=c.record('울산 산단 착공','경상일보','https://example.com/a?idx=1#top','2026-12-12','news')
+  a['date_basis']='original_verified';b['date_basis']='google_feed';b['status']='excluded'
+  result=c.normalize_rows([a,b],dt.date(2026,12,12))
+  self.assertEqual(len(result),1);r=next(iter(result.values()));self.assertEqual(r['date'],'2026-12-10');self.assertEqual(r['status'],'news')
+  self.assertNotEqual(c.canonical_url(a['url']),c.canonical_url('https://example.com/a?idx=2'))
+ def test_legacy_tracking_ids(self):
+  a=c.record('울산 산단 조성','신문','https://example.com/a','2026-12-12','news')
+  b=dict(a,id='legacy',url=a['url']+'?utm_medium=search',first_seen='2026-12-10',branches=['기장'])
+  r=list(c.normalize_rows([a,b],dt.date(2026,12,12)).values())[0]
+  self.assertEqual(r['first_seen'],'2026-12-10');self.assertEqual(set(r['branches']),{'울산','기장'})
+ def test_partial_naver_pages(self):
+  import json,tempfile
+  from pathlib import Path
+  data={'total':200,'items':[{'title':'울산 산업단지 착공','originallink':f'https://www.busan.com/article?id={i}'} for i in range(100)]}
+  with tempfile.TemporaryDirectory() as td,patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=dt.datetime(2026,12,12,tzinfo=c.KST)),patch.object(c,'plan',return_value=[('news','울산','test')]),patch.object(c,'get',side_effect=[json.dumps(data).encode(),OSError()]),patch.object(c,'verify_news') as v:
+   v.return_value='2026-12-12';c.run();out=json.loads(c.OUT.read_text());self.assertEqual(len(out['raw']),100);self.assertIn('partial pages',out['diagnostics'][0]['error'])
+ def test_bad_url_port(self):
+  self.assertIsNone(c.record('울산 개발','신문','https://[bad/a','2026-12-12','news'))
+class V48(unittest.TestCase):
+ def test_ambiguous_place(self):
+  self.assertEqual(c.branches('연산 성능 개선과 우동 판매'),[])
+  self.assertIn('부산동부',c.branches('연산동 공공청사 건립'))
+ def test_routine_operations(self):
+  self.assertEqual(c.classify('울산 공원 시설 운영 계획'), 'excluded')
+  self.assertEqual(c.classify('울산 공원 시설 확장 및 운영 계획'), 'news')
+ def test_equal_evidence_deterministic(self):
+  a=c.record('울산 산단 조성','경상일보','https://example.com/1','2026-12-12','news')
+  b=dict(a,date='2026-12-11')
+  self.assertEqual(c.merge_record(a,b),c.merge_record(b,a))
+  self.assertEqual(c.merge_record(a,b)['date'],'2026-12-11')
+ def test_budget_exhaustion(self):
+  import tempfile,json
+  from pathlib import Path
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'plan',return_value=[('rss','test','q')]),patch.dict('os.environ',{'RADAR_COLLECTION_BUDGET_SECONDS':'0'},clear=True),patch.object(c,'fetch') as f:
+   c.run();f.assert_not_called();self.assertEqual(json.loads(c.OUT.read_text())['diagnostics'][0]['error'],'budget exhausted')
+
+class V49(unittest.TestCase):
+ def test_fair_jobs(self):
+  jobs=[('rss','부산',str(i)) for i in range(20)]+[('rss','울산','1'),('cafe','울주군','1'),('news','울주군','1')]
+  out=list(c.fair_jobs(jobs));self.assertCountEqual(out,jobs)
+  self.assertEqual(len({(j[0],j[1]) for j in out[:4]}),4)
+ def test_coverage(self):
+  rows=[dict(kind='rss',scope='부산',error=e,cap=False,accepted=1) for e in [None,'budget exhausted','partial split: TimeoutError','OSError']]
+  r=c.coverage_summary(rows)[0];self.assertEqual((r['planned'],r['ok'],r['skipped'],r['partial'],r['failed']),(4,1,1,1,1))
+ def test_audit_actual_publication(self):
+  from audit import audit
+  a=c.record('울산 산단 착공','경상일보','https://example.com/a','2026-12-12','news')
+  r=audit([a],{'raw':[a],'items':[]},dt.date(2026,12,12));self.assertEqual(r['sample_recall'],1);self.assertEqual(r['sample_visible_rate'],0)
+ def test_split_preserves_date_evidence(self):
+  import tempfile,json
+  from pathlib import Path
+  day=dt.datetime(2026,12,12,tzinfo=c.KST)
+  a=c.record('울산 산단 착공','경상일보','https://example.com/a','2026-12-10','news');a['date_basis']='original_verified'
+  b=dict(a,date='2026-12-12',date_basis='google_feed')
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=day),patch.object(c,'plan',return_value=[('rss','test','test when:8d')]),patch.object(c,'fetch',side_effect=[([a],True)]+[([b],False)]*7):
+   c.run();self.assertEqual(json.loads(c.OUT.read_text())['raw'][0]['date'],'2026-12-10')
+ def test_budget_during_naver_paging(self):
+  import json
+  data={'total':200,'items':[{'title':'울산 산업단지 착공','originallink':'https://example.com/a'}]*100}
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',return_value=json.dumps(data).encode()) as g,patch.object(c,'verify_news',return_value='2026-12-12'),patch.object(c,'budget_expired',side_effect=[False]*101+[True]):
+   with self.assertRaises(c.PartialFetch) as ctx:c.fetch(('news','울산','test'),dt.date(2026,12,12))
+   self.assertEqual(len(ctx.exception.rows),100);self.assertEqual(g.call_count,1)
+
+class V50(unittest.TestCase):
+ def test_base_queries_before_splits(self):
+  import tempfile,json
+  from pathlib import Path
+  calls=[]
+  def fetch(job,day,include_corrections=False):
+   calls.append(job[2]);return [],job[2]=='a when:8d'
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'plan',return_value=[('rss','부산','a when:8d'),('rss','울산','b when:8d')]),patch.object(c,'fetch',side_effect=fetch):
+   c.run();self.assertCountEqual(calls[:2],['a when:8d','b when:8d']);self.assertEqual(len(calls),9)
+ def test_unknown_same_source_not_collapsed(self):
+  a=c.record('산업단지 조성 착공','신문','https://example.com/a','2026-12-12','news')
+  b=c.record(a['title'],'신문','https://example.com/b','2026-12-12','news')
+  self.assertFalse(c.similar(a,b))
+ def test_group_scope_preserved(self):
+  a=c.record('부산 북항 산업단지 조성 착공','경상일보','https://example.com/a','2026-12-12','news')
+  b=dict(a,url='https://example.com/b',source='신문',branches=['부산중부','울산'],common=True)
+  r=c.group([a,b])[0];self.assertEqual(r['member_branches'],['부산중부']);self.assertEqual(set(r['branches']),{'부산중부','울산'});self.assertFalse(r['member_common'])
+ def test_ordinary_words_with_city(self):
+  self.assertNotIn('부산동부',c.branches('부산 음식점 우동 판매와 연산 기술'))
+  self.assertIn('부산동부',c.branches('부산 연산동 공공청사 건립'))
+ def test_partial_success_timestamp(self):
+  import tempfile,json
+  from pathlib import Path
+  d=c.now().date().isoformat();a=c.record('울산 산업단지 착공','신문','https://example.com/a',d,'news')
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'plan',return_value=[('news','울산','a')]),patch.object(c,'fetch',side_effect=c.PartialFetch([a],'timeout')):
+   c.run();r=json.loads(c.OUT.read_text());self.assertTrue(r['last_success']);self.assertEqual(len(r['raw']),1)
+
+
+class V51(unittest.TestCase):
+ def test_google_related_links_not_article_evidence(self):
+  xml='''<rss><channel><item><title>전국 행사 개최 - 부산일보</title><source>부산일보</source><link>https://example.com/x</link><pubDate>Sat, 12 Dec 2026 00:00:00 GMT</pubDate><description>&lt;ol&gt;&lt;li&gt;&lt;a&gt;울산 산업단지 착공&lt;/a&gt;&lt;/li&gt;&lt;/ol&gt;</description></item></channel></rss>'''
+  with patch.object(c,'get',return_value=xml.encode()):
+   rows,_=c.fetch(('rss','부산','test'),dt.date(2026,12,12))
+  self.assertEqual(rows[0]['status'],'excluded');self.assertEqual(rows[0]['branches'],[])
+ def test_external_geography(self):
+  for title in ['서울 강서구 재개발 추진','대구 동구 산업단지 착공','인천 송도동 부지 조성']:
+   r=c.record(title,'부산일보','https://example.com/x','2026-12-12','news');self.assertEqual(r['status'],'excluded');self.assertEqual(r['branches'],[])
+ def test_cross_region_and_unknown(self):
+  for title,status in [('서울 기업 울산 공장 증설','news'),('김해공항 터미널 확장','news'),('대규모 산업단지 조성 추진','review')]:
+   self.assertEqual(c.record(title,'신문','https://example.com/x','2026-12-12','news')['status'],status)
+ def test_strict_dates(self):
+  for date in ['20261212','2026-W50-6','2026-02-30',None]:self.assertFalse(c.weekly(date,dt.date(2026,12,12)))
+ def test_external_with_local_summary_kept(self):
+  self.assertEqual(c.record('서울 기업 투자협약','신문','https://example.com/x','2026-12-12','news','울산 공장 신설')['status'],'review')
+ def test_local_city_full_name_and_substring(self):
+  for title,branch in [('부산광역시 중구 청사 건립','부산남부'),('부산광역시 북구 도로 개설','부산중부'),('해운대구 공공시설 건립','부산동부')]:
+   r=c.record(title,'신문','https://example.com/a','2026-12-12','news');self.assertEqual(r['status'],'news');self.assertIn(branch,r['branches'])
+ def test_naver_optional_fields_and_missing_total(self):
+  import json
+  page={'items':[{'title':'울산 공장 증설','originallink':None,'link':'https://example.com/a','description':None}]*100}
+  next_page={'items':[{'title':'울산 도로 개설','link':'https://example.com/b'}]}
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',side_effect=[json.dumps(page).encode(),json.dumps(next_page).encode()]) as g,patch.object(c,'verify_news',return_value='2026-12-12'):
+   rows,cap=c.fetch(('news','울산','test'),dt.date(2026,12,12))
+  self.assertEqual(len(rows),101);self.assertEqual(g.call_count,2);self.assertTrue(cap)
+
+class V52(unittest.TestCase):
+ def test_district_query_variants(self):
+  with patch.dict('os.environ',{},clear=True):
+   jobs=c.plan()
+  self.assertEqual(len(jobs),204)
+  self.assertTrue(all('"부산 강서구" OR "부산강서구"' in q for k,s,q in jobs if s=='부산 강서구'))
+ def test_excluded_scope_not_merged(self):
+  a=c.record('울산 공장 증설','신문','https://example.com/a','2026-12-12','news')
+  b=dict(a,status='excluded',branches=['기장'],common=True)
+  self.assertEqual(c.merge_record(a,b)['branches'],['울산'])
+  self.assertFalse(c.merge_record(a,b)['common'])
+ def test_invalid_ports_and_control_chars(self):
+  for u in ['https://example.com:99999/a','https://example.com:8080/a','https://example.com/a\nb','https://example.com/a b']:
+   self.assertIsNone(c.record('울산 공장 증설','신문',u,'2026-12-12','news'))
+ def test_cafe_verified_date_basis(self):
+  import json
+  page={'items':[{'title':'울산 산업단지 조성','link':'https://cafe.naver.com/test/123'}]}
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',return_value=json.dumps(page).encode()),patch.object(c,'verify_cafe',return_value='2026-12-12'):
+   rows,_=c.fetch(('cafe','울산','test'),dt.date(2026,12,12))
+  self.assertEqual(rows[0]['date_basis'],'original_verified')
+ def test_direct_publisher_identity(self):
+  from unittest.mock import MagicMock
+  xml='<rss><channel>'+''.join(f'<item><title>울산 산업단지 조성</title><link>{u}</link><pubDate>Sat, 12 Dec 2026 00:00:00 GMT</pubDate></item>' for u in ['https://www.ksilbo.co.kr/a','https://example.com/a'])+'</channel></rss>'
+  opener=MagicMock();opener.open.return_value.__enter__.return_value.read.return_value=xml.encode()
+  with patch.object(c,'build_opener',return_value=opener):rows,_=c.fetch(('direct','경상일보','https://www.ksilbo.co.kr/rss'),dt.date(2026,12,12))
+  self.assertEqual(len(rows),1);self.assertEqual(rows[0]['source'],'경상일보')
+
+class V53(unittest.TestCase):
+ def test_cafe_requires_verified_date(self):
+  day=dt.date(2026,12,12)
+  a=c.record('울산 산단 조성','카페','https://cafe.naver.com/test/123','2026-12-12','cafe')
+  self.assertFalse(c.eligible(a,day))
+  self.assertTrue(c.eligible(dict(a,date_basis='original_verified'),day))
+  self.assertFalse(c.eligible(dict(a,date_basis='original_verified',date='2026-12-05'),day))
+ def test_invalid_original_link_fallback(self):
+  import json
+  page={'items':[{'title':'울산 공장 증설','originallink':'https://example.com:99999/a','link':'https://example.com/b'}]}
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',return_value=json.dumps(page).encode()),patch.object(c,'verify_news',return_value='2026-12-12'):
+   rows,_=c.fetch(('news','울산','test'),dt.date(2026,12,12))
+  self.assertEqual(len(rows),1);self.assertEqual(rows[0]['url'],'https://example.com/b')
+ def test_distinct_milestones(self):
+  a=c.record('울산 자동차 산업단지 조성사업 추진 계획 확정','경상일보','https://example.com/a','2026-12-12','news')
+  b=dict(a,title='울산 자동차 산업단지 조성사업 추진 계획 변경',url='https://example.com/b')
+  self.assertFalse(c.similar(a,b))
+ def test_group_does_not_borrow_scope(self):
+  base=c.record('산업단지 조성 착공','경상일보','https://example.com/z','2026-12-12','news')
+  a=dict(base,status='news',branches=['울산'],common=False)
+  b=dict(base,status='news',source='연합뉴스',url='https://example.com/y',branches=['울산','기장'],common=True)
+  d=dict(base,status='news',source='연합뉴스',url='https://example.com/x',branches=['기장'],common=False)
+  groups=c.group([a,b,d]);self.assertEqual(len(groups),2)
+ def test_search_expansion(self):
+  with patch.dict('os.environ',{},clear=True):jobs=c.plan()
+  self.assertEqual(len(jobs),204)
+  for term in ('도시재생','관광단지','데이터센터','저류지','변전소','토지거래허가'):
+   self.assertTrue(any(term in q for k,s,q in jobs if s=='울주군'))
+
+class V54(unittest.TestCase):
+ def test_distinct_numeric_project(self):
+  a=c.record('울산 산업단지 조성공사 2단계 착공','경상일보','https://example.com/a','2026-12-12','news')
+  b=dict(a,title='울산 산업단지 조성공사 착공',source='울산신문',url='https://example.com/b')
+  self.assertFalse(c.similar(a,b))
+ def test_same_source_similar_not_merged(self):
+  a=c.record('울산 자동차 일반산업단지 조성공사 착공 추진','경상일보','https://example.com/a','2026-12-12','news')
+  b=dict(a,title='울산 자동차 일반산업단지 조성공사 착공 예정',url='https://example.com/b')
+  self.assertFalse(c.similar(a,b))
+ def test_cafe_nonarticle_fallback(self):
+  import json
+  page={'items':[{'title':'울산 산업단지 조성','originallink':'https://cafe.naver.com/test','link':'https://cafe.naver.com/test/123'},{'title':'울산 공장 증설','link':'https://cafe.naver.com/test'}]}
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',return_value=json.dumps(page).encode()),patch.object(c,'verify_cafe',return_value='2026-12-12') as verify:
+   rows,_=c.fetch(('cafe','울산','test'),dt.date(2026,12,12))
+  self.assertEqual(len(rows),1);self.assertEqual(rows[0]['url'],'https://cafe.naver.com/test/123');verify.assert_called_once_with(rows[0]['url'])
+ def test_empty_rss_channel(self):
+  with patch.object(c,'get',return_value=b'<rss><channel/></rss>'):
+   with self.assertRaises(ValueError):c.fetch(('rss','울산','test'),dt.date(2026,12,12))
+  with patch.object(c,'get',return_value=b'<rss><channel><title>search</title></channel></rss>'):
+   self.assertEqual(c.fetch(('rss','울산','test'),dt.date(2026,12,12)),([],False))
+ def test_split_empty_retains_warning(self):
+  import tempfile,json
+  from pathlib import Path
+  a=c.record('울산 산업단지 착공','경상일보','https://example.com/a','2026-12-12','news')
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=dt.datetime(2026,12,12,tzinfo=c.KST)),patch.object(c,'plan',return_value=[('rss','울산','test when:8d')]),patch.object(c,'fetch',side_effect=[([a],True)]+[([],False)]*7):
+   c.run();out=json.loads(c.OUT.read_text());self.assertTrue(out['diagnostics'][0]['cap']);self.assertTrue(out['diagnostics'][0]['error'].startswith('partial'));self.assertEqual(len(out['raw']),1)
+ def test_coverage_empty_and_excluded(self):
+  ds=[dict(kind='rss',scope='울산',count=0),dict(kind='rss',scope='울산',count=3,excluded=2),dict(kind='rss',scope='울산',count=0,error='TimeoutError')]
+  r=c.coverage_summary(ds)[0];self.assertEqual((r['empty'],r['excluded'],r['failed']),(1,2,1))
+
+
+class V55FeedTests(unittest.TestCase):
+ def test_atom_published_only(self):
+  xml='''<feed xmlns="http://www.w3.org/2005/Atom"><title>Test</title><entry><title>울산 산업단지 착공</title><link rel="self" href="https://example.com/feed"/><link href="https://example.com/article"/><published>2026-12-11T16:00:00Z</published><updated>2026-12-13T00:00:00Z</updated></entry><entry><title>울산 산업단지 준공</title><link href="https://example.com/other"/><updated>2026-12-12T00:00:00Z</updated></entry></feed>'''
+  with patch.object(c,'get',return_value=xml.encode()):rows,_=c.fetch(('rss','울산','test'),dt.date(2026,12,12))
+  self.assertEqual(len(rows),2);self.assertEqual(rows[0]['date'],'2026-12-12');self.assertEqual(rows[0]['url'],'https://example.com/article');self.assertFalse(rows[1]['date'])
+ def test_dc_date_not_publication_evidence(self):
+  xml='<rss xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><item><title>울산 산업단지 착공</title><link>https://example.com/a</link><dc:date>2026-12-12</dc:date></item></channel></rss>'
+  with patch.object(c,'get',return_value=xml.encode()):rows,_=c.fetch(('rss','울산','test'),dt.date(2026,12,12))
+  self.assertFalse(rows[0]['date'])
+ def test_invalid_feed(self):
+  for xml in ('<html/>','<feed xmlns="http://www.w3.org/2005/Atom"/>'):
+   with self.assertRaises(ValueError):c.feed_entries(xml)
+ def test_permanent_http_not_retried(self):
+  from urllib.error import HTTPError
+  with patch.object(c,'urlopen',side_effect=HTTPError('https://example.com',403,'Forbidden',{},None)) as f:
+   with self.assertRaises(HTTPError):c.get('https://example.com',{})
+   self.assertEqual(f.call_count,1)
+
+class V56Tests(unittest.TestCase):
+ def test_graph_cafe_dates(self):
+  import json
+  from sources import cafe_date
+  u='https://cafe.naver.com/test/123'
+  page=f'<link rel="canonical" href="{u}"><script type="application/ld+json">'+json.dumps({'@graph':[{'@type':['Thing','DiscussionForumPosting'],'mainEntityOfPage':{'@id':u},'datePublished':'2026-12-11T16:00:00Z'},{'@type':'Article','url':'https://cafe.naver.com/test/456','datePublished':'2026-12-01'}]})+'</script>'
+  self.assertEqual(cafe_date(page,u),'2026-12-12')
+  self.assertEqual(cafe_date(page+'<meta property="article:published_time" content="2026-12-10">',u),'')
+ def test_news_bad_type(self):
+  from sources import article_date
+  u='https://www.busan.com/news/123'
+  page=f'<link rel="canonical" href="{u}"><meta property="article:published_time" content="2026-12-12"><script type="application/ld+json">'+ '{"@type":null}'+'</script>'
+  self.assertEqual(article_date(page,u),'2026-12-12')
+ def test_dtd_blocked(self):
+  xml='<!DOCTYPE rss [<!ENTITY a "example">]><rss><channel><title>&a;</title></channel></rss>'
+  for x in (xml,xml.encode(),xml.encode('utf-16')):
+   with self.assertRaises(ValueError):c.feed_entries(x)
+ @patch.object(c,'now',return_value=dt.datetime(2026,12,12,tzinfo=c.KST))
+ def test_invalid_snapshot_rows(self,_clock):
+  a=c.record('울산 산단 조성','경상일보','https://example.com/a','2026-12-12','news')
+  rows=[None,[],dict(a,branches=None),dict(a,source=None),dict(a,kind='unknown'),dict(a,date='2026-12-01'),a]
+  self.assertEqual(list(c.normalize_rows(rows,dt.date(2026,12,12)).values()),[a])
+ def test_date_unverified_diagnostic(self):
+  r=c.coverage_summary([dict(kind='cafe',scope='울산',date_unverified=2),dict(kind='cafe',scope='울산',date_unverified=3)])[0]
+  self.assertEqual(r['date_unverified'],5)
+ @patch.object(c,'now',return_value=dt.datetime(2026,12,12,tzinfo=c.KST))
+ def test_purge_corrupt_snapshot(self,_clock):
+  import tempfile,json
+  from pathlib import Path
+  a=c.record('울산 산단 조성','경상일보','https://example.com/a','2026-12-12','news')
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=dt.datetime(2026,12,12,tzinfo=c.KST)):
+   c.OUT.write_text(json.dumps({'raw':[None,dict(a,branches=None),a]}));out=c.purge();self.assertEqual(out['raw'],[a]);self.assertEqual(out['version'],c.SNAPSHOT_VERSION)
+
+class V57Tests(unittest.TestCase):
+ def test_retry_recovers(self):
+  import tempfile,json
+  from pathlib import Path
+  from urllib.error import URLError
+  a=c.record('울산 산단 조성','경상일보','https://example.com/a','2026-12-12','news')
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=dt.datetime(2026,12,12,tzinfo=c.KST)),patch.object(c,'plan',return_value=[('rss','울산','a')]),patch.object(c,'fetch',side_effect=[URLError('temporary'),([a],False)]) as f:
+   c.run();out=json.loads(c.OUT.read_text());self.assertEqual(f.call_count,2);self.assertEqual(len(out['raw']),1);self.assertEqual(out['coverage'][0]['recovered'],1);self.assertEqual(out['coverage'][0]['planned'],1)
+ def test_retry_exhausted(self):
+  import tempfile,json
+  from pathlib import Path
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'plan',return_value=[('rss','울산','a')]),patch.object(c,'fetch',side_effect=TimeoutError) as f:
+   c.run();out=json.loads(c.OUT.read_text());self.assertEqual(f.call_count,2);self.assertEqual(out['coverage'][0]['failed'],1);self.assertEqual(out['coverage'][0]['retried'],1)
+ def test_bad_snapshot_preserved(self):
+  import tempfile
+  from pathlib import Path
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'):
+   c.OUT.write_text('[]')
+   with self.assertRaises(ValueError):c.purge()
+   self.assertEqual(c.OUT.read_text(),'[]')
+
+class V58Tests(unittest.TestCase):
+ def test_http_retry_policy(self):
+  from urllib.error import HTTPError
+  for code in (408,429,500,502,503,504):self.assertTrue(c.retryable(c.error_label(HTTPError('https://example.com',code,'error',{},None))))
+  for code in (400,401,403,404):self.assertFalse(c.retryable(c.error_label(HTTPError('https://example.com',code,'error',{},None))))
+ def test_http_recovery(self):
+  import tempfile,json
+  from pathlib import Path
+  from urllib.error import HTTPError
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'plan',return_value=[('rss','울산','a')]),patch.object(c,'fetch',side_effect=[HTTPError('https://example.com',503,'error',{},None),([],False)]) as f:
+   c.run();out=json.loads(c.OUT.read_text());self.assertEqual(f.call_count,2);self.assertEqual(out['diagnostics'][0]['initial_error'],'HTTP 503');self.assertEqual(out['coverage'][0]['recovered'],1)
+ def test_http_forbidden_not_retried(self):
+  import tempfile,json
+  from pathlib import Path
+  from urllib.error import HTTPError
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'plan',return_value=[('rss','울산','a')]),patch.object(c,'fetch',side_effect=HTTPError('https://example.com',403,'error',{},None)) as f:
+   c.run();out=json.loads(c.OUT.read_text());self.assertEqual(f.call_count,1);self.assertEqual(out['diagnostics'][0]['error'],'HTTP 403')
+ def test_coverage_complete(self):
+  d=dict(kind='rss',scope='울산');r=c.coverage_summary([dict(d,cap=True),dict(d,cap=False),dict(d,error='HTTP 503')])[0];self.assertEqual(r['complete'],1);self.assertEqual(r['ok'],2)
+ def test_invalid_first_seen(self):
+  a=c.record('울산 산단 조성','경상일보','https://example.com/a','2026-12-12','news');self.assertEqual(list(c.normalize_rows([dict(a,first_seen='2026-02-30')],dt.date(2026,12,12)).values()),[dict(a,first_seen='')])
+
+class V59Tests(unittest.TestCase):
+ def test_undated_corroboration(self):
+  a=c.record('산단 조성 추진','신문','https://example.com/1','2026-12-12','news');a['date_basis']='google_feed'
+  b=c.record('울산 산업단지 조성 추진','신문',a['url'],'','news');b['date_basis']='naver_provided'
+  m={a['id']:a};c.enrich_from_undated(m,[b]);self.assertEqual(m[a['id']]['branches'],['울산']);self.assertEqual(m[a['id']]['date'],'2026-12-12');self.assertEqual(m[a['id']]['date_basis'],'google_feed')
+  self.assertEqual(c.enrich_from_undated({},[b]),{})
+ def test_conflicting_scope_unchanged(self):
+  a=c.record('울산 산단 조성','신문','https://example.com/a','2026-12-12','news');b=c.record('기장군 산단 조성','신문',a['url'],'','news');m={a['id']:a};self.assertEqual(c.enrich_from_undated(m,[b])[a['id']]['branches'],['울산'])
+ def test_corrupt_diagnostics_purge(self):
+  import tempfile,json
+  from pathlib import Path
+  a=c.record('울산 산단 조성','신문','https://example.com/a','2026-12-12','news')
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=dt.datetime(2026,12,12,tzinfo=c.KST)):
+   c.OUT.write_text(json.dumps({'raw':[a],'diagnostics':[None,{'kind':'rss','scope':'울산','query':'test','count':'bad','accepted':None}]}));out=c.purge();self.assertEqual(len(out['raw']),1);self.assertEqual(len(out['diagnostics']),1);self.assertEqual(out['coverage'][0]['accepted'],0)
+ def test_future_first_seen(self):
+  a=c.record('울산 산단 조성','신문','https://example.com/a','2026-12-12','news');a['first_seen']='2026-12-13';r=list(c.normalize_rows([a],dt.date(2026,12,12)).values())[0];self.assertEqual(r['first_seen'],'');self.assertEqual(r['date'],a['date'])
+
+class V60Tests(unittest.TestCase):
+ def test_conflicting_undated_clues_order_independent(self):
+  a=c.record('산단 조성 추진','신문','https://example.com/1','2026-12-12','news')
+  b=c.record('울산 산단 조성 추진','신문',a['url'],'','news')
+  d=c.record('기장군 산단 조성 추진','신문',a['url'],'','news')
+  for clues in ([b,d],[d,b]):
+   self.assertEqual(c.enrich_from_undated({a['id']:a},clues)[a['id']]['branches'],[])
+ def test_feed_original_date_correction(self):
+  xml='<rss><channel><item><title>울산 산단 조성</title><source>경상일보</source><link>https://www.ksilbo.co.kr/news/a</link><pubDate>Sat, 12 Dec 2026 00:00:00 GMT</pubDate></item></channel></rss>'
+  with patch.object(c,'get',return_value=xml.encode()),patch.object(c,'verify_news',return_value='2026-12-05'):
+   rows,_=c.fetch(('rss','울산','test'),dt.date(2026,12,12),include_corrections=True)
+   self.assertEqual(rows[0]['date_basis'],'original_verified');self.assertEqual(rows[0]['date'],'2026-12-05')
+   self.assertFalse(c.eligible(rows[0],dt.date(2026,12,12)))
+ def test_no_redirect_verification(self):
+  xml='<rss><channel><item><title>울산 산단 조성</title><source>경상일보</source><link>https://news.google.com/rss/articles/example</link><pubDate>Sat, 12 Dec 2026 00:00:00 GMT</pubDate></item></channel></rss>'
+  with patch.object(c,'get',return_value=xml.encode()),patch.object(c,'verify_news') as v:
+   rows,_=c.fetch(('rss','울산','test'),dt.date(2026,12,12));v.assert_not_called();self.assertEqual(rows[0]['date_basis'],'google_feed')
+ def test_short_page_inconsistent_total(self):
+  import json
+  data={'total':500,'items':[{'title':'울산 산업단지 조성','originallink':'https://example.com/a'}]}
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',return_value=json.dumps(data).encode()),patch.object(c,'verify_news',return_value='2026-12-12'):
+   rows,cap=c.fetch(('news','울산','test'),dt.date(2026,12,12));self.assertTrue(cap);self.assertEqual(len(rows),1)
+ @patch.object(c,'now',return_value=dt.datetime(2026,12,12,tzinfo=c.KST))
+ def test_snapshot_field_allowlist(self,_clock):
+  a=c.record('울산 산단 조성','신문','https://example.com/a','2026-12-12','news')
+  r=list(c.normalize_rows([dict(a,arbitrary={'date':'2026-11-01','title':'old article'})],dt.date(2026,12,12)).values())[0]
+  self.assertEqual(r,a)
+  d=c.clean_diagnostics([dict(kind='rss',scope='울산',query='test',cap='false',count=2,arbitrary={'title':'old article'})])[0]
+  self.assertNotIn('arbitrary',d);self.assertNotIn('cap',d);self.assertEqual(d['count'],2)
+
+class V61Tests(unittest.TestCase):
+ def test_purge_bad_feed_config_and_secret(self):
+  import tempfile,json
+  from pathlib import Path
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.dict('os.environ',{'RADAR_AUTHORIZED_FEEDS':'invalid'},clear=True),patch.object(c,'now',return_value=dt.datetime(2026,12,12,tzinfo=c.KST)):
+   a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-05','news')
+   c.OUT.write_text(json.dumps({'raw':[a],'diagnostics':[{'kind':'direct','scope':'신문','query':'https://example.com/feed?key=secret'}]}))
+   out=c.purge();self.assertEqual(out['raw'],[]);self.assertFalse(out['verification']['direct']);self.assertNotIn('secret',c.OUT.read_text())
+ def test_undated_split_remains_capped(self):
+  import tempfile,json
+  from pathlib import Path
+  day=dt.datetime(2026,12,12,tzinfo=c.KST)
+  a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-12','news');b=dict(a,date='')
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=day),patch.object(c,'plan',return_value=[('rss','울산','test when:8d')]),patch.object(c,'fetch',side_effect=[([a],True)]+[([b],False)]*7):
+   c.run();out=json.loads(c.OUT.read_text());self.assertTrue(out['diagnostics'][0]['cap']);self.assertEqual(len(out['raw']),1)
+ def test_invalid_total_with_full_page(self):
+  import json
+  data={'total':0,'items':[{'title':'울산 산단 착공','originallink':f'https://example.com/{i}'} for i in range(100)]}
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',side_effect=[json.dumps(data).encode(),b'{"items":[]}']) as f,patch.object(c,'verify_news',return_value='2026-12-12'):
+   rows,cap=c.fetch(('news','울산','test'),dt.date(2026,12,12));self.assertEqual(f.call_count,2);self.assertEqual(len(rows),100);self.assertTrue(cap)
+ def test_audit_reason(self):
+  from audit import audit
+  a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-12','news');day=dt.date(2026,12,12)
+  for row,reason in [(a,'publication_missing'),(dict(a,status='excluded'),'filtered'),(dict(a,date='2026-12-11'),'date_mismatch')]:
+   self.assertEqual(audit([a],{'raw':[row],'items':[]},day)['details'][0]['reason'],reason)
+
+class V62Tests(unittest.TestCase):
+ def test_invalid_optional_feed_isolated(self):
+  with patch.dict('os.environ',{'RADAR_AUTHORIZED_FEEDS':'{"busan.com":"https://example.com/secret","ksilbo.co.kr":"https://www.ksilbo.co.kr/rss"}'},clear=True):
+   errors=[];jobs=c.plan(errors);self.assertEqual(len(jobs),205);self.assertEqual(errors,[('direct','부산일보','InvalidFeedConfig')]);self.assertTrue(c.direct_configured())
+ def test_invalid_config_still_runs(self):
+  import tempfile,json
+  from pathlib import Path
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.dict('os.environ',{'RADAR_AUTHORIZED_FEEDS':'[]'},clear=True),patch.object(c,'fetch',return_value=([],False)):
+   c.run();out=json.loads(c.OUT.read_text());self.assertEqual(len(out['diagnostics']),205);self.assertFalse(out['verification']['direct']);self.assertEqual(sum(x['error']=='InvalidFeedConfig' for x in out['diagnostics']),1)
+ @patch.object(c,'now',return_value=dt.datetime(2026,12,12,tzinfo=c.KST))
+ def test_invalid_nested_branch_does_not_abort(self,_clock):
+  a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-12','news');self.assertEqual(list(c.normalize_rows([dict(a,branches=[{}]),a],dt.date(2026,12,12)).values()),[a])
+ def test_false_local_source_label(self):
+  a=c.record('울산 산단 착공','경상일보 사칭','https://example.com/a','2026-12-12','news');b=c.record(a['title'],'경상일보','https://example.com/b','2026-12-11','news');self.assertEqual(c.group([a,b])[0]['source'],'경상일보')
+ def test_malformed_feed_not_success(self):
+  with patch.object(c,'get',return_value=b'<rss><channel><item><title>bad</title></item></channel></rss>'):
+   with self.assertRaises(ValueError):c.fetch(('rss','울산','test'),dt.date(2026,12,12))
+
+class V63Tests(unittest.TestCase):
+ def test_repeated_page_preserves_first_page(self):
+  import json
+  data={'total':500,'items':[{'title':'울산 산단 착공','originallink':f'https://example.com/{i}'} for i in range(100)]}
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',return_value=json.dumps(data).encode()),patch.object(c,'verify_news',return_value='2026-12-12'):
+   with self.assertRaises(c.PartialFetch) as e:c.fetch(('news','울산','test'),dt.date(2026,12,12))
+   self.assertEqual(len(e.exception.rows),100)
+ def test_malformed_naver_page_not_success(self):
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',return_value=b'{"items":[null,{}]}'):
+   with self.assertRaises(ValueError):c.fetch(('news','울산','test'),dt.date(2026,12,12))
+ def test_wrong_xml_root(self):
+  with self.assertRaises(ValueError):c.feed_entries(b'<fake><channel><title>bad</title></channel></fake>')
+ def test_url_nonstring_and_backslash(self):
+  self.assertEqual(c.canonical_url(None),'');self.assertEqual(c.canonical_url('https://example.com/a'+chr(92)+'b'),'')
+ def test_mixed_split_undated_is_unresolved(self):
+  import tempfile,json
+  from pathlib import Path
+  day=dt.datetime(2026,12,12,tzinfo=c.KST)
+  a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-12','news');b=dict(a,date='')
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=day),patch.object(c,'plan',return_value=[('rss','울산','test when:8d')]),patch.object(c,'fetch',side_effect=[([a],True),([b],False)]+[([a],False)]*6):
+   c.run();out=json.loads(c.OUT.read_text());self.assertTrue(out['diagnostics'][0]['cap']);self.assertEqual(len(out['raw']),1)
+
+class V64Tests(unittest.TestCase):
+ def test_bad_urls(self):
+  for u in ('https://[broken','https://example.com:bad/a','https://example.com:99999/a'):
+   self.assertEqual(c.canonical_url(u),'')
+ def test_early_stage(self):
+  self.assertEqual(c.classify('울산 복합개발 구상 검토'),'news')
+  self.assertTrue(any('후보지' in t for t in c.TOPICS))
+ def test_audit_invalid_rows(self):
+  from audit import audit
+  a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-12','news')
+  r=audit([a,dict(a,url='https://[bad'),{}],{'raw':[None,a],'items':[None,dict(a,related=[None,{}])]},dt.date(2026,12,12))
+  self.assertEqual(r['invalid_references'],2);self.assertEqual(r['sample_visible_rate'],1)
+
+class V65Tests(unittest.TestCase):
+ def test_domain_corroboration(self):
+  a=c.record('울산 산단 착공','경상일보','https://www.ksilbo.co.kr/news/a','2026-12-10','news')
+  b=dict(a,url='https://example.com/b',date='2026-12-12')
+  self.assertEqual(c.group([b,a])[0]['url'],a['url'])
+ def test_conflicting_known_publisher(self):
+  a=c.record('울산 산단 착공','경상일보','https://busan.com/a','2026-12-12','news')
+  self.assertEqual(c.publisher_priority(a),0)
+ def test_latest_group_order(self):
+  a=c.record('울산 산단 착공','경상일보','https://ksilbo.co.kr/a','2026-12-09','news')
+  b=dict(a,source='신문',url='https://example.com/b',date='2026-12-12')
+  d=dict(a,title='울산 산단 준공',url='https://example.com/d',date='2026-12-11')
+  self.assertEqual(c.group([a,b,d])[0]['url'],a['url'])
+ def test_expired_verified_blocks_weaker_date(self):
+  day=dt.date(2026,12,12)
+  a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-12','news')
+  a['date_basis']='google_feed'; b=dict(a,date='2026-12-05',date_basis='original_verified')
+  self.assertEqual(c.normalize_rows([a,b],day),{})
+  self.assertEqual(c.normalize_rows([b,a],day),{})
+ def test_early_milestone_separation(self):
+  a=c.record('울산 자동차 산업단지 복합개발 후보지 검토','신문','https://example.com/a','2026-12-12','news')
+  b=dict(a,title='울산 자동차 산업단지 복합개발 후보지 선정',source='다른신문')
+  self.assertFalse(c.similar(a,b))
+
+class V66Tests(unittest.TestCase):
+ def test_split_partial_preserves_rows(self):
+  import tempfile,json
+  from pathlib import Path
+  day=dt.datetime(2026,12,12,tzinfo=c.KST)
+  a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-12','news')
+  b=dict(a,id='b',url='https://example.com/b',title='울산 산단 준공')
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=day),patch.object(c,'plan',return_value=[('rss','울산','test when:8d')]),patch.object(c,'fetch',side_effect=[([a],True),c.PartialFetch([b],'TimeoutError')]+[([],False)]*6):
+   c.run();out=json.loads(c.OUT.read_text());self.assertEqual(len(out['raw']),2);self.assertTrue(out['diagnostics'][0]['cap'])
+ def test_split_mixed_dated_and_undated(self):
+  import tempfile,json
+  from pathlib import Path
+  day=dt.datetime(2026,12,12,tzinfo=c.KST)
+  a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-12','news')
+  b=dict(a,date='')
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=day),patch.object(c,'plan',return_value=[('rss','울산','test when:8d')]),patch.object(c,'fetch',side_effect=[([a],True),([a,b],False)]+[([],False)]*6):
+   c.run();out=json.loads(c.OUT.read_text());self.assertTrue(out['diagnostics'][0]['cap']);self.assertEqual(len(out['raw']),1)
+ def test_audit_invalid_date(self):
+  from audit import audit
+  a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-12','news')
+  r=audit([dict(a,date='2026-02-30'),dict(a,date='2026-12-01'),a],{'raw':[a],'items':[a]},dt.date(2026,12,12))
+  self.assertEqual(r['invalid_references'],1);self.assertEqual(r['sample_size'],1)
+ def test_short_reported_total_full_page(self):
+  import json
+  data={'total':50,'items':[{'title':'울산 산단 착공','originallink':f'https://example.com/{i}'} for i in range(100)]}
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',return_value=json.dumps(data).encode()),patch.object(c,'verify_news',return_value='2026-12-12'):
+   rows,cap=c.fetch(('news','울산','test'),dt.date(2026,12,12));self.assertEqual(len(rows),100);self.assertTrue(cap)
+
+class V67Tests(unittest.TestCase):
+ def test_default_port_identity(self):
+  self.assertEqual(c.canonical_url('https://example.com:443/a'),c.canonical_url('https://example.com/a'))
+  self.assertEqual(c.canonical_url('http://example.com:80'), 'http://example.com/')
+ def test_undated_coverage(self):
+  r=c.coverage_summary([dict(kind='rss',scope='울산',date_unverified=1)])[0]
+  self.assertEqual(r['complete'],0);self.assertEqual(r['ok'],1)
+ def test_audit_corrupt_container(self):
+  from audit import audit
+  self.assertEqual(audit([],{'raw':None,'items':{}},dt.date(2026,12,12))['sample_size'],0)
+ def test_audit_excluded_head(self):
+  from audit import audit
+  a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-12','news')
+  b=dict(a,url='https://example.com/b',status='excluded')
+  self.assertEqual(audit([a],{'raw':[a,b],'items':[dict(b,related=[a])]},dt.date(2026,12,12))['visible'],1)
+ def test_ambiguous_local_aliases(self):
+  self.assertNotIn('울산',c.branches('매곡 관련 일반 안내'))
+  self.assertIn('울산',c.branches('매곡동 산업단지 조성'))
+
+class V68Tests(unittest.TestCase):
+ def test_mixed_invalid_rss(self):
+  blob=b'<rss><channel><title>feed</title><item><title>test</title><link>https://example.com/a</link></item><item><title>bad</title></item></channel></rss>'
+  with patch.object(c,'get',return_value=blob):
+   rows,cap=c.fetch(('rss','울산','test'),dt.date(2026,12,12));self.assertEqual(len(rows),1);self.assertTrue(cap)
+ def test_mixed_invalid_naver(self):
+  import json
+  data={'total':2,'items':[{'title':'울산 산단 착공','originallink':'https://example.com/a'},None]}
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',return_value=json.dumps(data).encode()),patch.object(c,'verify_news',return_value='2026-12-12'):
+   rows,cap=c.fetch(('news','울산','test'),dt.date(2026,12,12));self.assertEqual(len(rows),1);self.assertTrue(cap)
+ def test_invalid_total(self):
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',return_value=b'{"total":-1,"items":[]}'):
+   rows,cap=c.fetch(('news','울산','test'),dt.date(2026,12,12));self.assertEqual(rows,[]);self.assertTrue(cap)
+ def test_common_scope_repair(self):
+  a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-12','news')
+  a.update(branches=[],common=False)
+  self.assertTrue(next(iter(c.normalize_rows([a],dt.date(2026,12,12)).values()))['common'])
+
+class V69Tests(unittest.TestCase):
+ def test_short_page_underreported(self):
+  import json
+  data={'total':0,'items':[{'title':'울산 산단 착공','originallink':'https://example.com/a'}]}
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',return_value=json.dumps(data).encode()),patch.object(c,'verify_news',return_value='2026-12-12'):
+   rows,cap=c.fetch(('news','울산','test'),dt.date(2026,12,12));self.assertEqual(len(rows),1);self.assertTrue(cap)
+ def test_invalid_date_basis(self):
+  a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-12','news')
+  self.assertEqual(c.normalize_rows([dict(a,date_basis=['invalid'])],dt.date(2026,12,12)),{})
+  self.assertEqual(len(c.normalize_rows([dict(a,date_basis='google_feed')],dt.date(2026,12,12))),1)
+ def test_host_validation(self):
+  for u in ('https://bad%20host.com/a','https://-bad.com/a','https://foo..com/a'):
+   self.assertEqual(c.canonical_url(u),'')
+  self.assertEqual(c.canonical_url('https://example.com./a'),'https://example.com/a')
+ def test_bad_diagnostic(self):
+  row=c.coverage_summary([dict(kind='rss',scope='울산',error=42)])[0]
+  self.assertEqual(row['failed'],1);self.assertEqual(row['complete'],0)
+
+class V70Tests(unittest.TestCase):
+ def test_empty_page_before_reported_total(self):
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',return_value=b'{"total":100,"items":[]}'):
+   with self.assertRaisesRegex(ValueError,'empty page'):c.fetch(('news','울산','test'),dt.date(2026,12,12))
+ def test_partial_filter_preserves_corrections(self):
+  a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-01','news')
+  b=dict(a,date_basis='original_verified')
+  self.assertEqual(c.filter_fetch_rows([a,b],dt.date(2026,12,12),True),[b])
+ def test_cap_is_not_normal_empty(self):
+  r=c.coverage_summary([dict(kind='rss',scope='울산',count=0,cap=True)])[0]
+  self.assertEqual(r['empty'],0)
+ def test_eligibility_rejects_unknown_basis(self):
+  self.assertFalse(c.eligible(dict(date='2026-12-12',kind='news',date_basis='unknown'),dt.date(2026,12,12)))
+
+class V71Tests(unittest.TestCase):
+ def test_invalid_unicode_url(self):
+  self.assertEqual(c.canonical_url('https://example.com/\ud800'),'')
+  self.assertEqual(c.canonical_url('https://example.com/?q=\ud800'),'')
+ def test_audit_nonobject(self):
+  from audit import audit
+  self.assertEqual(audit([],None,dt.date(2026,12,12))['sample_size'],0)
+ def test_publication_loss_label(self):
+  from audit import audit
+  a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-12','news')
+  result=audit([a],{'raw':[a],'items':[]},dt.date(2026,12,12))
+  self.assertEqual(result['details'][0]['result'],'publication_missing')
+  self.assertEqual(result['retrieved'],1)
+  self.assertEqual(result['filtered'],0)
+ def test_reordered_page(self):
+  import json
+  entries=[{'title':'울산 산단 착공','originallink':f'https://example.com/{i}'} for i in range(100)]
+  second=[dict(x,description='changed') for x in reversed(entries)]
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',side_effect=[json.dumps({'total':200,'items':entries}).encode(),json.dumps({'total':200,'items':second}).encode()]),patch.object(c,'verify_news',return_value='2026-12-12'):
+   with self.assertRaises(c.PartialFetch) as err:c.fetch(('news','울산','test'),dt.date(2026,12,12))
+   self.assertEqual(len(err.exception.rows),100)
+
+class V72Tests(unittest.TestCase):
+ def test_invalid_verified_dates_do_not_expire(self):
+  day=dt.date(2026,12,12)
+  for value in ('', '2026-02-30','2026-12-13',None,'20261201'):
+   self.assertFalse(c.expired_verified(dict(date_basis='original_verified',date=value),day))
+  self.assertTrue(c.expired_verified(dict(date_basis='original_verified',date='2026-12-05'),day))
+ def test_partial_base_can_split(self):
+  import tempfile,json
+  from pathlib import Path
+  day=dt.datetime(2026,12,12,tzinfo=c.KST)
+  a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-12','news')
+  b=c.record('울산 산단 준공','신문','https://example.com/b','2026-12-12','news')
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=day),patch.object(c,'plan',return_value=[('rss','울산','test when:8d')]),patch.object(c,'fetch',side_effect=[c.PartialFetch([a],'TimeoutError'),([b],False)]+[([],False)]*6) as f:
+   c.run();out=json.loads(c.OUT.read_text());self.assertEqual(f.call_count,8);self.assertEqual(len(out['raw']),2);self.assertFalse(out['diagnostics'][0]['cap'])
+ def test_partial_base_empty_split_not_recovered(self):
+  import tempfile,json
+  from pathlib import Path
+  day=dt.datetime(2026,12,12,tzinfo=c.KST)
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=day),patch.object(c,'plan',return_value=[('rss','울산','test when:8d')]),patch.object(c,'fetch',side_effect=[c.PartialFetch([],'TimeoutError')]+[([],False)]*7):
+   c.run();out=json.loads(c.OUT.read_text());self.assertTrue(out['diagnostics'][0]['cap']);self.assertTrue(out['diagnostics'][0]['error']);self.assertIsNone(out['last_success'])
+ def test_future_correction_preserves_article(self):
+  import tempfile,json
+  from pathlib import Path
+  day=dt.datetime(2026,12,12,tzinfo=c.KST)
+  a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-12','news')
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=day),patch.object(c,'plan',return_value=[('rss','울산','test')]),patch.object(c,'fetch',return_value=([dict(a,date='2026-12-13',date_basis='original_verified'),dict(a,date='',date_basis='original_verified')],False)):
+   c.OUT.write_text(json.dumps(dict(raw=[a])));c.run();self.assertEqual(len(json.loads(c.OUT.read_text())['raw']),1)
+
+class V73Tests(unittest.TestCase):
+ def test_publication_guard(self):
+  import tempfile,json
+  from pathlib import Path
+  day=dt.date(2026,12,12)
+  a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-12','news')
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'):
+   payload=c.publish({}, {a['id']:a}, [], None,None,False,day)
+   self.assertTrue(c.validate_snapshot(payload,day))
+   previous=c.OUT.read_bytes()
+   with patch.object(c,'validate_snapshot',side_effect=ValueError('bad publication')):
+    with self.assertRaises(ValueError):c.publish({}, {}, [],None,None,False,day)
+   self.assertEqual(c.OUT.read_bytes(),previous)
+   for bad in (dict(payload,items=[]),dict(payload,raw=payload['raw']*2),dict(payload,retention_date='2026-12-11'),dict(payload,coverage=[{}])):
+    with self.assertRaises(ValueError):c.validate_snapshot(bad,day)
+
+class V74Tests(unittest.TestCase):
+ def test_file_gate(self):
+  import tempfile,json
+  from pathlib import Path
+  day=dt.datetime(2026,12,12,tzinfo=c.KST)
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=day):
+   payload=c.publish({}, {}, [],None,None,False,day.date())
+   self.assertTrue(c.validate_file())
+   for bad in (dict(payload,version=73),dict(payload,retention_date='2026-12-11')):
+    c.OUT.write_text(json.dumps(bad))
+    with self.assertRaises(ValueError):c.validate_file()
+ def test_direct_feed_privacy(self):
+  import tempfile
+  from pathlib import Path
+  day=dt.date(2026,12,12)
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'):
+   payload=c.publish({}, {}, [dict(kind='direct',scope='test',query='https://example.com/?token=secret')],None,None,False,day)
+   self.assertNotIn('secret',c.OUT.read_text())
+   payload['diagnostics'][0]['query']='https://example.com/?token=secret'
+   with self.assertRaises(ValueError):c.validate_snapshot(payload,day)
+ def test_serialized_validation_preserves_old(self):
+  import tempfile
+  from pathlib import Path
+  day=dt.date(2026,12,12)
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'):
+   c.publish({}, {}, [],None,None,False,day);previous=c.OUT.read_bytes()
+   with patch.object(c,'validate_snapshot',side_effect=[True,ValueError('serialization check')]):
+    with self.assertRaises(ValueError):c.publish({}, {}, [],None,None,False,day)
+   self.assertEqual(c.OUT.read_bytes(),previous)
+   self.assertFalse(c.OUT.with_suffix('.tmp').exists())
+
+class V75Tests(unittest.TestCase):
+ @patch.object(c,'now',return_value=dt.datetime(2026,12,12,tzinfo=c.KST))
+ def test_midnight_preparation_keeps_local_new_articles(self,_clock):
+  import tempfile
+  from pathlib import Path
+  day=dt.date(2026,12,12)
+  a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-06','news')
+  b=c.record('울산 산단 준공','신문','https://example.com/b','2026-12-12','news')
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=dt.datetime(2026,12,13,tzinfo=c.KST)),patch.object(c,'prior',side_effect=AssertionError('must not refetch')):
+   c.publish({}, {a['id']:a,b['id']:b}, [],None,None,False,day)
+   self.assertTrue(c.prepare_deployment())
+   self.assertEqual(json.loads(c.OUT.read_text())['raw'],[b])
+ def test_preparation_rejects_corrupt_old_snapshot(self):
+  import tempfile
+  from pathlib import Path
+  day=dt.date(2026,12,12)
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=dt.datetime(2026,12,13,tzinfo=c.KST)):
+   payload=c.publish({}, {}, [],None,None,False,day)
+   payload['coverage']=[{}];c.OUT.write_text(json.dumps(payload));before=c.OUT.read_bytes()
+   with self.assertRaises(ValueError):c.prepare_deployment()
+   self.assertEqual(c.OUT.read_bytes(),before)
+ def test_preparation_rejects_future_snapshot(self):
+  import tempfile
+  from pathlib import Path
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=dt.datetime(2026,12,12,tzinfo=c.KST)):
+   c.publish({}, {}, [],None,None,False,dt.date(2026,12,13))
+   with self.assertRaises(ValueError):c.prepare_deployment()
+
+class V76Tests(unittest.TestCase):
+ def test_singleflight_same_url(self):
+  from concurrent.futures import ThreadPoolExecutor
+  from threading import Barrier, Lock
+  import time
+  calls=[];lock=Lock();barrier=Barrier(6)
+  @c.singleflight_cache
+  def verify(url):
+   with lock:calls.append(url)
+   time.sleep(.03);return '2026-12-12'
+  def worker(i):
+   barrier.wait();return verify('https://example.com/a')
+  with ThreadPoolExecutor(max_workers=6) as pool:
+   self.assertEqual(list(pool.map(worker,range(6))),['2026-12-12']*6)
+  self.assertEqual(len(calls),1)
+  verify.cache_clear();verify('https://example.com/a');self.assertEqual(len(calls),2)
+ def test_singleflight_distinct_urls(self):
+  from concurrent.futures import ThreadPoolExecutor
+  from threading import Barrier
+  barrier=Barrier(2)
+  @c.singleflight_cache
+  def verify(url):barrier.wait(timeout=2);return url
+  with ThreadPoolExecutor(max_workers=2) as pool:
+   self.assertEqual(list(pool.map(verify,['a','b'])),['a','b'])
+
+class V77Tests(unittest.TestCase):
+ def test_waiter_deadline(self):
+  from threading import Event
+  from concurrent.futures import ThreadPoolExecutor
+  import time
+  entered=Event();release=Event()
+  @c.singleflight_cache
+  def verify(url):
+   entered.set();release.wait(2);return 'verified'
+  def follower():
+   c._context.deadline=time.monotonic()+.03
+   try:return verify('same')
+   finally:del c._context.deadline
+  with ThreadPoolExecutor(max_workers=2) as pool:
+   leader=pool.submit(verify,'same')
+   try:
+    self.assertTrue(entered.wait(1))
+    self.assertEqual(pool.submit(follower).result(timeout=1),'')
+   finally:release.set()
+   self.assertEqual(leader.result(timeout=1),'verified')
+  self.assertEqual(verify('same'),'verified')
+ def test_timeout_respects_remaining_budget(self):
+  with patch.object(c,'budget_remaining',return_value=.25):
+   self.assertEqual(c.request_timeout(15),.25)
+  with patch.object(c,'budget_remaining',return_value=0):
+   with self.assertRaises(TimeoutError):c.request_timeout(8)
+ def test_get_uses_remaining_timeout(self):
+  from unittest.mock import MagicMock
+  response=MagicMock();response.__enter__.return_value.read.return_value=b'ok'
+  with patch.object(c,'budget_remaining',return_value=.5),patch.object(c,'urlopen',return_value=response) as opener:
+   self.assertEqual(c.get('https://example.com',{}),b'ok')
+   self.assertEqual(opener.call_args.kwargs['timeout'],.5)
+
+class V78Tests(unittest.TestCase):
+ def test_direct_timeout(self):
+  from unittest.mock import MagicMock
+  response=MagicMock();response.__enter__.return_value.read.return_value=b'<rss><channel><title>test</title></channel></rss>'
+  opener=MagicMock();opener.open.return_value=response
+  with patch.object(c,'budget_remaining',return_value=.3),patch.object(c,'build_opener',return_value=opener):
+   c.fetch(('direct','울산신문','https://www.ulsanpress.net/rss'),c.now().date())
+   self.assertEqual(opener.open.call_args.kwargs['timeout'],.3)
+ def test_feed_budget_partial(self):
+  entries=[('부산 개발사업 착공','https://example.com/a','Sat, 12 Dec 2026 00:00:00 GMT','언론',''),('부산 개발사업','https://example.com/b','Sat, 12 Dec 2026 00:00:00 GMT','언론','')]
+  with patch.object(c,'get',return_value=b''),patch.object(c,'feed_entries',return_value=entries),patch.object(c,'budget_expired',side_effect=[False,True]):
+   with self.assertRaises(c.PartialFetch) as err:c.fetch(('rss','부산','개발'),c.now().date())
+   self.assertEqual(len(err.exception.rows),1)
+
+class V79Tests(unittest.TestCase):
+ def test_probe_redacts_query(self):
+  import probe
+  with patch.object(c,'fetch',return_value=([],False)):
+   result=probe.probe(('direct','울산신문','https://example.com/?secret=private'))
+  self.assertTrue(result['response_ok']);self.assertNotIn('private',str(result))
+ def test_probe_reports_failure(self):
+  import probe
+  with patch.object(c,'fetch',side_effect=TimeoutError('private')):
+   result=probe.probe(('rss','부산','query'))
+  self.assertFalse(result['response_ok']);self.assertEqual(result['error'],'TimeoutError')
+
+class V80Tests(unittest.TestCase):
+ def test_probe_distinguishes_undated(self):
+  import probe
+  with patch.object(c,'fetch',return_value=([{'date':'','status':'review'}],False)):
+   result=probe.probe(('rss','부산','query'))
+  self.assertTrue(result['response_ok']);self.assertFalse(result['complete']);self.assertEqual(result['undated'],1)
+ def test_probe_cap_not_complete(self):
+  import probe
+  with patch.object(c,'fetch',return_value=([],True)):
+   self.assertFalse(probe.probe(('rss','부산','query'))['complete'])
+
+class V81Tests(unittest.TestCase):
+ def test_obsolete_discovery_setting_has_no_effect(self):
+  with patch.dict('os.environ',{'RADAR_OFFICIAL_DISCOVERY':'1'},clear=True):
+   self.assertEqual(len(c.plan()),204)
+ def test_notice_relevance(self):
+  for title in ('부산 도시계획시설 실시계획 고시','울산 도로구역 결정 고시','부산 공익사업 보상계획 열람공고'):
+   self.assertEqual(c.classify(title),'news')
+ def test_official_discovery_disabled(self):
+  with patch.dict('os.environ',{'RADAR_OFFICIAL_DISCOVERY':'0'},clear=True):
+   self.assertEqual(len(c.plan()),204)
+
+class V82Tests(unittest.TestCase):
+ def test_bracketed_notice_numbers(self):
+  a=c.record('[고시 제2026-10호] 울산 산업단지 조성 고시','울산시','https://example.com/a','2026-12-12','news')
+  b=dict(a,title='[고시 제2026-11호] 울산 산업단지 조성 고시',url='https://example.com/b')
+  self.assertFalse(c.similar(a,b))
+  self.assertFalse(c.similar(a,dict(b,title='울산 산업단지 조성 고시')))
+  self.assertTrue(c.similar(a,dict(a,url='https://example.com/c')))
+ def test_notice_issuer_distinction(self):
+  a=c.record('[공고 제2026-10호] 울산 산업단지 조성 공고','울산시','https://example.com/a','2026-12-12','news')
+  self.assertFalse(c.similar(a,dict(a,source='울주군')))
+ def test_notice_stage_distinction(self):
+  a=c.record('울산 산업단지 조성 고시','울산시','https://example.com/a','2026-12-12','news')
+  self.assertFalse(c.similar(a,dict(a,title='울산 산업단지 조성 공고',source='울주군')))
+ def test_probe_unverified_provider_date(self):
+  import probe
+  with patch.object(c,'fetch',return_value=([{'date':'2026-12-12','date_basis':'naver_provided','kind':'news','status':'news'}],False)):
+   result=probe.probe(('news','울산','개발'))
+  self.assertFalse(result['complete']);self.assertEqual(result['undated'],1)
+
+class NewsOnlyTests(unittest.TestCase):
+ def test_retired_source_migration_keeps_news_reports(self):
+  day=dt.date(2026,12,12)
+  news=c.record('울산 산업단지 조성 고시 보도','경상일보','https://www.ksilbo.co.kr/a','2026-12-12','news')
+  old=dict(news,source='울산광역시 고시',url='https://www.ulsan.go.kr/a')
+  relay=dict(news,source='토지이음 고시',url='https://news.google.com/rss/articles/a')
+  self.assertEqual(len(c.normalize_rows([news,old,relay],day)),1)
+  diag=[dict(kind='rss',scope='부산 공식고시 검색',query='old'),dict(kind='rss',scope='부산일보',query='news')]
+  self.assertEqual([d['scope'] for d in c.clean_diagnostics(diag)],['부산일보'])
+
+ def test_non_newspaper_feeds_rejected(self):
+  with patch.dict('os.environ',{'RADAR_AUTHORIZED_FEEDS':json.dumps({'busan.go.kr':'https://www.busan.go.kr/feed','eum.go.kr':'https://www.eum.go.kr/feed','busan.com':'https://www.busan.com/feed'})},clear=True):
+   errors=[];jobs=c.plan(errors)
+  self.assertEqual(len(jobs),205);self.assertEqual(len(errors),2)
+  self.assertIn(('direct','부산일보','https://www.busan.com/feed'),jobs)
+ def test_direct_https_required(self):
+  entries=[('부산 산업단지 조성','http://www.busan.com/a','Sat, 12 Dec 2026 00:00:00 GMT','',''),('부산 산업단지 조성','https://www.busan.com/b','Sat, 12 Dec 2026 00:00:00 GMT','','')]
+  with patch.object(c,'build_opener'),patch.object(c,'feed_entries',return_value=entries):
+   rows,cap=c.fetch(('direct','부산일보','https://www.busan.com/feed'),dt.date(2026,12,12))
+  self.assertEqual(len(rows),1);self.assertTrue(cap)
+ def test_direct_nonstandard_port_rejected(self):
+  entries=[('부산 산업단지 조성','https://www.busan.com:8443/a','Sat, 12 Dec 2026 00:00:00 GMT','',''),('부산 산업단지 조성','https://www.busan.com/b','Sat, 12 Dec 2026 00:00:00 GMT','','')]
+  with patch.object(c,'build_opener'),patch.object(c,'feed_entries',return_value=entries):
+   rows,cap=c.fetch(('direct','부산일보','https://www.busan.com/feed'),dt.date(2026,12,12))
+  self.assertEqual(len(rows),1);self.assertTrue(cap)
+ def test_notice_number_spacing(self):
+  self.assertEqual(c.notice_numbers('고시 번호: 제2026-10호'),frozenset({('2026',10)}))
+class V86Tests(unittest.TestCase):
+ def test_audit_by_source(self):
+  from audit import audit
+  day=dt.date(2026,12,12)
+  a=c.record('울산 산단 착공','신문A','https://example.com/a','2026-12-12','news')
+  b=c.record('울산 산단 준공','신문B','https://example.com/b','2026-12-12','news')
+  result=audit([a,b,dict(b,date='2026-12-01')],{'raw':[a],'items':[a]},day)
+  self.assertEqual(result['by_source']['신문A']['sample_visible_rate'],1)
+  self.assertEqual(result['by_source']['신문B']['sample_recall'],0)
+  self.assertEqual(result['outside_window'],1)
+class V87Tests(unittest.TestCase):
+ def test_page_identity_tracking_and_invalid_origin(self):
+  a=[{'originallink':'https://example.com/a?utm_source=x'},{'originallink':'bad','link':'https://example.com/b'}]
+  b=[{'link':'https://example.com/b?fbclid=abc'},{'link':'https://example.com/a'},{'link':'https://example.com/a'},None]
+  self.assertEqual(c.search_page_identity(a,'news'),c.search_page_identity(b,'news'))
+ def test_cafe_page_identity_mobile(self):
+  a=[{'link':'https://cafe.naver.com/test/123'}]
+  b=[{'link':'https://m.cafe.naver.com/test/123?utm_source=x'}]
+  self.assertEqual(c.search_page_identity(a,'cafe'),c.search_page_identity(b,'cafe'))
+ def test_page_identity_distinct_articles(self):
+  self.assertNotEqual(c.search_page_identity([{'link':'https://example.com/a'}],'news'),c.search_page_identity([{'link':'https://example.com/b'}],'news'))
+class V88Tests(unittest.TestCase):
+ def test_overlapping_pages_warn_and_keep_new_articles(self):
+  def page(ids):return json.dumps({'total':150,'items':[{'title':'울산 산단 착공','originallink':f'https://example.com/{i}'} for i in ids]}).encode()
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',side_effect=[page(range(100)),page(range(75,125))]),patch.object(c,'verify_news',return_value='2026-12-12'):
+   rows,cap=c.fetch(('news','울산','test'),dt.date(2026,12,12))
+  self.assertTrue(cap);self.assertEqual(len({r['url'] for r in rows}),125)
+ def test_subset_page_is_partial_failure(self):
+  def page(ids):return json.dumps({'total':150,'items':[{'title':'울산 산단 착공','originallink':f'https://example.com/{i}'} for i in ids]}).encode()
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'mock','NAVER_CLIENT_SECRET':'mock'},clear=True),patch.object(c,'get',side_effect=[page(range(100)),page(range(50))]),patch.object(c,'verify_news',return_value='2026-12-12'):
+   with self.assertRaises(c.PartialFetch) as e:c.fetch(('news','울산','test'),dt.date(2026,12,12))
+  self.assertEqual(len(e.exception.rows),100)
+ def test_audit_cafe_mobile_desktop_identity(self):
+  from audit import audit,urlkey
+  day=dt.date(2026,12,12)
+  a=c.record('울산 산단 착공','개발카페','https://cafe.naver.com/test/123','2026-12-12','cafe');a['date_basis']='original_verified'
+  b=dict(a,url='https://m.cafe.naver.com/test/123',title='다른 검색 제목')
+  result=audit([a,b],{'raw':[a],'items':[a]},day)
+  self.assertEqual(result['sample_size'],1);self.assertEqual(result['visible'],1)
+  self.assertEqual(audit([b],{'raw':[a],'items':[a]},day)['visible'],1)
+  self.assertNotEqual(urlkey(a['url']),urlkey('https://cafe.naver.com/test/124'))
+class V89Tests(unittest.TestCase):
+ def test_audit_distinct_original_urls_same_title(self):
+  from audit import audit
+  day=dt.date(2026,12,12)
+  a=c.record('울산 산단 착공','경상일보','https://example.com/a','2026-12-12','news')
+  b=dict(a,url='https://example.com/b')
+  self.assertEqual(audit([a,b],{'raw':[a],'items':[a]},day)['visible'],1)
+ def test_audit_relay_title_fallback(self):
+  from audit import audit
+  day=dt.date(2026,12,12)
+  a=c.record('울산 산단 착공','경상일보','https://news.google.com/rss/articles/a','2026-12-12','news')
+  b=dict(a,url='https://example.com/b')
+  r=audit([b],{'raw':[a],'items':[a]},day)
+  self.assertEqual(r['visible'],1);self.assertEqual(r['details'][0]['match_basis'],'title_relay')
+ def test_audit_cafe_distinct_posts_same_title(self):
+  from audit import audit
+  day=dt.date(2026,12,12)
+  a=c.record('울산 산단 착공','개발카페','https://cafe.naver.com/test/123','2026-12-12','cafe');a['date_basis']='original_verified'
+  b=dict(a,url='https://cafe.naver.com/test/124')
+  self.assertEqual(audit([a,b],{'raw':[a],'items':[a]},day)['visible'],1)
+ def test_probe_counts_unique_valid_records(self):
+  import probe
+  day=dt.date(2026,12,12)
+  a=c.record('울산 산단 착공','경상일보','https://example.com/a','2026-12-12','news')
+  with patch.object(c,'now',return_value=dt.datetime(2026,12,12,12,tzinfo=c.KST)),patch.object(c,'fetch',return_value=([a,dict(a,url='https://example.com/a?utm_source=x')],False)):
+   self.assertEqual(probe.probe(('rss','울산','test'))['dated'],1)
+class V90Tests(unittest.TestCase):
+ def test_one_relay_cannot_match_two_originals(self):
+  from audit import audit
+  day=dt.date(2026,12,12)
+  a=c.record('울산 산단 착공','경상일보','https://news.google.com/rss/articles/a','2026-12-12','news')
+  b=dict(a,url='https://example.com/b');d=dict(a,url='https://example.com/d')
+  r=audit([b,d],{'raw':[a],'items':[a]},day)
+  self.assertEqual(r['retrieved'],0);self.assertEqual(r['title_relay_visible'],0)
+ def test_two_relays_cannot_match_one_original(self):
+  from audit import audit
+  day=dt.date(2026,12,12)
+  a=c.record('울산 산단 착공','경상일보','https://news.google.com/rss/articles/a','2026-12-12','news')
+  b=dict(a,url='https://example.com/b');d=dict(a,url='https://news.google.com/rss/articles/d')
+  self.assertEqual(audit([b],{'raw':[a,d],'items':[a,d]},day)['retrieved'],0)
+ def test_exact_and_estimated_counts(self):
+  from audit import audit
+  day=dt.date(2026,12,12)
+  a=c.record('울산 산단 착공','경상일보','https://news.google.com/rss/articles/a','2026-12-12','news')
+  b=dict(a,url='https://example.com/b')
+  d=c.record('울산 산단 준공','경상일보','https://example.com/d','2026-12-12','news')
+  r=audit([b,d],{'raw':[a,d],'items':[a,d]},day)
+  self.assertEqual(r['url_visible'],1);self.assertEqual(r['title_relay_visible'],1)
+  self.assertEqual(r['by_source']['경상일보']['url_retrieved'],1)
+ def test_empty_confidence_counts(self):
+  from audit import audit
+  r=audit([],{},dt.date(2026,12,12));self.assertEqual(r['url_retrieved'],0);self.assertIsNone(r['sample_recall'])
+class V91Tests(unittest.TestCase):
+ def test_visible_without_raw_not_retrieved(self):
+  from audit import audit
+  day=dt.date(2026,12,12)
+  a=c.record('울산 산단 착공','경상일보','https://example.com/a','2026-12-12','news')
+  r=audit([a],{'raw':[],'items':[a]},day)
+  self.assertEqual((r['retrieved'],r['visible'],r['visible_without_raw']),(0,1,1))
+  self.assertEqual(r['by_source']['경상일보']['retrieved'],0)
+ def test_raw_exact_visible_relay_separate(self):
+  from audit import audit
+  day=dt.date(2026,12,12)
+  a=c.record('울산 산단 착공','경상일보','https://example.com/a','2026-12-12','news')
+  b=dict(a,url='https://news.google.com/rss/articles/a')
+  r=audit([a],{'raw':[a],'items':[b]},day)
+  self.assertEqual((r['url_retrieved'],r['title_relay_visible'],r['url_visible']),(1,1,0))
+ def test_raw_relay_visible_exact_separate(self):
+  from audit import audit
+  day=dt.date(2026,12,12)
+  a=c.record('울산 산단 착공','경상일보','https://example.com/a','2026-12-12','news')
+  b=dict(a,url='https://news.google.com/rss/articles/a')
+  r=audit([a],{'raw':[b],'items':[a]},day)
+  self.assertEqual((r['title_relay_retrieved'],r['url_visible'],r['url_retrieved']),(1,1,0))
+class V92Tests(unittest.TestCase):
+ def test_probe_all_newspaper_topics(self):
+  import probe
+  with patch.dict('os.environ',{},clear=True): jobs=probe.select_jobs(c.plan())
+  self.assertEqual(len(jobs),36)
+  for source in c.MEDIA.values():self.assertEqual(sum(j[1]==source for j in jobs),6)
+ def test_probe_both_providers_all_branches(self):
+  import probe
+  with patch.dict('os.environ',{'NAVER_CLIENT_ID':'test','NAVER_CLIENT_SECRET':'test'},clear=True):jobs=probe.select_jobs(c.plan())
+  self.assertEqual(len(jobs),46)
+  for kind in ('news','cafe'):
+   for ds in c.DISTRICTS.values():self.assertEqual(sum(j[0]==kind and j[1] in ds for j in jobs),1)
+ def test_probe_summary_distinguishes_empty_partial_failure(self):
+  import probe
+  base=dict(kind='rss',scope='부산일보',response_ok=True,error=None,complete=True,returned_candidates=0)
+  rows=[base,dict(base,response_ok=False,error='partial',complete=False,returned_candidates=2),dict(base,response_ok=False,error='URLError',complete=False)]
+  self.assertEqual(probe.summarize(rows),[dict(kind='rss',scope='부산일보',attempted=3,responded=1,partial=1,failed=1,complete=1,empty=1)])
+class V93Tests(unittest.TestCase):
+ def test_wrapped_network_errors(self):
+  import socket,ssl
+  from urllib.error import URLError
+  for reason,label,retry in [(socket.gaierror(socket.EAI_AGAIN,'private'),'DNS temporary',True),(socket.gaierror(socket.EAI_NONAME,'private'),'DNS failure',False),(ssl.SSLCertVerificationError('private'),'TLS certificate failure',False),(TimeoutError('private'),'TimeoutError',True),(ConnectionRefusedError('private'),'ConnectionRefusedError',True)]:
+   self.assertEqual(c.error_label(URLError(reason)),label)
+   self.assertEqual(c.retryable(label),retry)
+ def test_permanent_dns_not_retried(self):
+  import socket
+  from urllib.error import URLError
+  with patch.object(c,'urlopen',side_effect=URLError(socket.gaierror(socket.EAI_NONAME,'private'))) as f:
+   with self.assertRaises(URLError):c.get('https://example.com',{})
+   self.assertEqual(f.call_count,1)
+ def test_probe_error_summary(self):
+  import probe
+  self.assertEqual(probe.error_counts([{'error':'partial','partial_cause':'HTTP 429'},{'error':'DNS failure'},{'error':'DNS failure'},{'error':None}]),{'partial: HTTP 429':1,'DNS failure':2})
+class V94Tests(unittest.TestCase):
+ def test_retry_after_formats(self):
+  self.assertEqual(c.retry_after_seconds('120'),120)
+  self.assertEqual(c.retry_after_seconds('Thu, 01 Jan 1970 00:00:00 GMT'),0)
+  for value in (None,'bad','-1','1.5'):self.assertIsNone(c.retry_after_seconds(value))
+ def test_long_cooldown_shared_by_host(self):
+  from urllib.error import HTTPError
+  with patch.object(c,'_cooldowns',{}),patch.object(c,'urlopen',side_effect=HTTPError('https://example.com/news',429,'limit',{'Retry-After':'120'},None)) as opener:
+   for path in ('news','cafe'):
+    with self.assertRaises(c.ProviderCooldown):c.get('https://example.com/'+path,{})
+   self.assertEqual(opener.call_count,1)
+   self.assertFalse(c.retryable('ProviderCooldown'))
+ def test_cooldown_does_not_block_other_host(self):
+  from unittest.mock import MagicMock
+  response=MagicMock();response.__enter__.return_value.read.return_value=b'ok'
+  with patch.object(c,'_cooldowns',{}),patch.object(c,'urlopen',return_value=response) as opener:
+   c.set_provider_cooldown('example.com',120)
+   self.assertEqual(c.get('https://other.example/news',{}),b'ok')
+   self.assertEqual(opener.call_count,1)
+ def test_short_cooldown_respects_budget(self):
+  with patch.object(c,'_cooldowns',{}),patch.object(c,'budget_remaining',return_value=.1),patch.object(c.time,'sleep') as sleep:
+   c.set_provider_cooldown('example.com',5)
+   with self.assertRaises(c.ProviderCooldown):c.await_provider('example.com')
+   sleep.assert_not_called()
+ def test_expired_cooldown_removed(self):
+  with patch.object(c,'_cooldowns',{'example.com':0}):
+   c.await_provider('example.com');self.assertEqual(c._cooldowns,{})
+class V95Tests(unittest.TestCase):
+ def test_cooldown_deferred_recovery(self):
+  import tempfile,json
+  from pathlib import Path
+  a=c.record('울산 산단 조성','경상일보','https://example.com/a','2026-12-12','news')
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=dt.datetime(2026,12,12,tzinfo=c.KST)),patch.object(c,'plan',return_value=[('rss','울산','a')]),patch.object(c,'fetch',side_effect=[c.ProviderCooldown,([a],False)]) as f:
+   c.run();out=json.loads(c.OUT.read_text());self.assertEqual(f.call_count,2);self.assertEqual(len(out['raw']),1);self.assertEqual(out['coverage'][0]['recovered'],1);self.assertEqual(out['diagnostics'][0]['initial_error'],'ProviderCooldown')
+ def test_cooldown_still_active_bounded(self):
+  import tempfile,json
+  from pathlib import Path
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'plan',return_value=[('rss','울산','a')]),patch.object(c,'fetch',side_effect=c.ProviderCooldown) as f:
+   c.run();out=json.loads(c.OUT.read_text());self.assertEqual(f.call_count,2);self.assertEqual(out['coverage'][0]['failed'],1);self.assertEqual(out['coverage'][0]['retried'],1)
+class V96Tests(unittest.TestCase):
+ def replay(self,second,cause='ProviderCooldown'):
+  import tempfile,json
+  from pathlib import Path
+  a=c.record('울산 산단 조성','경상일보','https://example.com/a','2026-12-12','news')
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=dt.datetime(2026,12,12,tzinfo=c.KST)),patch.object(c,'plan',return_value=[('news','울산','a')]),patch.object(c,'fetch',side_effect=[c.PartialFetch([a],cause),second]) as f:
+   c.run();out=json.loads(c.OUT.read_text());self.assertEqual(f.call_count,2);self.assertEqual(len(out['raw']),1);return out
+ def test_partial_cooldown_replay_success(self):
+  a=c.record('울산 산단 조성','경상일보','https://example.com/a','2026-12-12','news')
+  out=self.replay(([a],False));self.assertEqual(out['coverage'][0]['recovered'],1);self.assertEqual(out['diagnostics'][0]['count'],1)
+ def test_partial_cooldown_replay_failure_preserves_evidence(self):
+  out=self.replay(c.ProviderCooldown);self.assertEqual(out['coverage'][0]['partial'],1);self.assertEqual(out['diagnostics'][0]['accepted'],1);self.assertEqual(out['coverage'][0]['recovered'],0)
+class V97Tests(V96Tests):
+ def test_transient_partial_timeout_recovered(self):
+  a=c.record('울산 산단 조성','경상일보','https://example.com/a','2026-12-12','news')
+  out=self.replay(([a],False),'TimeoutError');self.assertEqual(out['coverage'][0]['recovered'],1)
+ def test_transient_partial_server_failure_preserved(self):
+  out=self.replay(TimeoutError(),'HTTP 503');self.assertEqual(out['coverage'][0]['partial'],1);self.assertEqual(out['diagnostics'][0]['accepted'],1)
+ def test_permanent_partial_not_replayable(self):
+  for error in ('HTTP 401','HTTP 403','TLS certificate failure','DNS failure'):
+   self.assertFalse(c.replayable_partial('cafe','partial pages: '+error))
+  self.assertFalse(c.replayable_partial('rss','partial pages: TimeoutError'))
+if __name__=='__main__':unittest.main()
+
+class ReleaseBootstrapTests(unittest.TestCase):
+ def test_missing_remote_requires_explicit_bootstrap(self):
+  from urllib.error import HTTPError
+  with patch.dict(c.os.environ,{'RADAR_PREVIOUS_URL':'https://example.com/data.json','RADAR_ALLOW_BOOTSTRAP':'0'}),patch.object(c,'urlopen',side_effect=HTTPError('https://example.com/data.json',404,'missing',{},None)):
+   with self.assertRaises(RuntimeError):c.prior()
+ def test_explicit_bootstrap_accepts_only_404(self):
+  from urllib.error import HTTPError
+  with patch.dict(c.os.environ,{'RADAR_PREVIOUS_URL':'https://example.com/data.json','RADAR_ALLOW_BOOTSTRAP':'1'}):
+   with patch.object(c,'urlopen',side_effect=HTTPError('https://example.com/data.json',404,'missing',{},None)):
+    self.assertEqual(c.prior(),{})
+   with patch.object(c,'urlopen',side_effect=HTTPError('https://example.com/data.json',503,'unavailable',{},None)):
+    with self.assertRaises(RuntimeError):c.prior()
+
+class ReleasePriorIntegrityTests(unittest.TestCase):
+ def read(self, payload):
+  import io
+  with patch.dict(c.os.environ,{'RADAR_PREVIOUS_URL':'https://example.com/data.json'}),patch.object(c,'urlopen',return_value=io.BytesIO(json.dumps(payload).encode())):
+   return c.prior()
+ def test_empty_starter_allowed(self):
+  self.assertEqual(self.read(dict(version=c.SNAPSHOT_VERSION,raw=[],items=[],attempt=None))['raw'],[])
+ def test_incomplete_current_rejected(self):
+  with self.assertRaises(RuntimeError):self.read(dict(version=c.SNAPSHOT_VERSION,raw=[],items=[],attempt='2026-12-13'))
+ def test_inconsistent_current_rejected(self):
+  with self.assertRaises(RuntimeError):self.read(dict(version=c.SNAPSHOT_VERSION,raw=[],items=[{}],retention_date=c.now().date().isoformat()))
+ def test_valid_current_allowed(self):
+  day=c.now().date();payload=dict(version=c.SNAPSHOT_VERSION,raw=[],items=[],diagnostics=[],coverage=[],retention_date=day.isoformat())
+  self.assertEqual(self.read(payload),payload)
+
+import tempfile
+from pathlib import Path
+class LocalReleaseIntegrityTests(unittest.TestCase):
+ def test_local_corrupt_current_preserved(self):
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.dict(c.os.environ,{'RADAR_PREVIOUS_URL':''}):
+   blob=json.dumps(dict(version=c.SNAPSHOT_VERSION,raw=[],items=[{}],retention_date=c.now().date().isoformat()))
+   c.OUT.write_text(blob)
+   for action in (c.prior,c.purge,lambda:c.purge(local_only=True)):
+    with self.assertRaises(ValueError):action()
+    self.assertEqual(c.OUT.read_text(),blob)
+ def test_local_future_rejected(self):
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.dict(c.os.environ,{'RADAR_PREVIOUS_URL':''}):
+   c.OUT.write_text(json.dumps(dict(version=c.SNAPSHOT_VERSION,raw=[],items=[],retention_date=(c.now().date()+dt.timedelta(days=1)).isoformat())))
+   with self.assertRaises(ValueError):c.prior()
+ def test_local_valid_snapshot(self):
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.dict(c.os.environ,{'RADAR_PREVIOUS_URL':''}):
+   day=c.now().date();payload=dict(version=c.SNAPSHOT_VERSION,raw=[],items=[],diagnostics=[],coverage=[],retention_date=day.isoformat())
+   c.OUT.write_text(json.dumps(payload));self.assertEqual(c.prior(),payload)
