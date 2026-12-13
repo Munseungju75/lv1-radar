@@ -107,3 +107,25 @@ assert.deepEqual(orderRows.sort(orderFn).map(x=>[x.branches[0],x.title]),[['부�
 
 const fetchSnapshot=new Function(s.slice(s.indexOf('async function fetchSnapshot'),s.indexOf('let loading=false'))+';return fetchSnapshot')();
 (async()=>{let calls=0;const result=await fetchSnapshot(async()=>{if(++calls===1)throw Error('network');return {ok:true,json:async()=>({items:[]})}},async()=>{},[50,50]);assert.deepEqual(result,{items:[]});assert.equal(calls,2);calls=0;await assert.rejects(fetchSnapshot(async()=>{calls++;throw Error('network')},async()=>{},[50,50,50]),/network/);assert.equal(calls,3);await assert.rejects(fetchSnapshot(async(url,{signal})=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('abort')))),async()=>{},[5]),/응답시간 초과/);assert.equal(s.includes('상한 의심'),false);console.log('Fetch retry, timeout and readable warning: PASS')})().catch(e=>{console.error(e);process.exitCode=1});
+
+const mapQuery=new Function(s.slice(s.indexOf('function mapQueries('),s.indexOf('function locationAction('))+';return mapQuery')();
+assert.equal(mapQuery({title:"울산 동구 월봉사에 '전통문화체험관' 건립"}),'울산 동구 월봉사');
+assert.equal(mapQuery({title:'울산, 올해 특교세 230억 확보…옛 삼호교 복구·장생포 도로 확장 탄력'}),'');
+assert.equal(mapQuery({title:'정부, 16조 4,000억원 기업투자 지원…당진·울산 AI 데이터센터 건립 속도'}),'');
+assert.equal(mapQuery({title:'부산 강서구 명지동 123-4 부지 조성'}),'부산 강서구 명지동 123-4');
+assert.equal(mapQuery({title:'울산 남구 삼산로 123 공장 신축'}),'울산 남구 삼산로 123');
+assert.equal(mapQuery({title:'부산 북항 돔 아레나 건립 논의'}),'부산 북항');
+assert.equal(mapQuery({title:'부산 강서구 산업단지 조성 추진'}),'');
+assert.equal(mapQuery({title:'부산 강서구 명지동 123-4 및 부산 강서구 명지동 125 부지 조성'}),'부산 강서구 명지동 123-4');
+assert.equal(mapQuery({title:'부산과 울산 월봉사 건립 논의'}),'');
+assert.equal(mapQuery({title:'월봉사 건립'}),'');
+assert.equal(mapQuery({title:'부산 강서구 명지동 123억 확보'}),'');
+const mapQueries=new Function(s.slice(s.indexOf('function mapQueries('),s.indexOf('function locationAction('))+';return mapQueries')();
+assert.deepEqual(mapQueries({title:'울산 도심공항터미널 유치',locations:['울산 태화강역','울산 신복교차로']}),['울산 태화강역','울산 신복교차로']);
+assert.deepEqual(mapQueries({title:'울산 도심공항터미널 유치'}),[]);
+assert.deepEqual(mapQueries({title:'울산 도심공항터미널 유치',locations:['https://evil.example']}),[]);
+assert.equal(mapQueries({title:'부산 강서구 명지동 123-4 및 부산 강서구 명지동 125 부지 조성'}).length,2);
+let links=[],nodes=[];const action=new Function('mapQueries','link','el',s.slice(s.indexOf('function locationAction('),s.indexOf('function branchTitleOrder'))+';return locationAction')(mapQueries,(...args)=>links.push(args),(tag,text)=>{const n={tag,text,setAttribute(){}};nodes.push(n);return n});
+action({title:'울산 공장 신축'},{});assert.equal(nodes[0].disabled,true);assert.equal(links.length,0);action({title:'울산 동구 월봉사 건립'},{});assert.equal(links[0][1],'https://map.naver.com/p/search/'+encodeURIComponent('울산 동구 월봉사'));assert.ok(!s.includes("map.naver.com/p/search/'+encodeURIComponent(i.title)"));console.log('Location evidence and disabled action: PASS');
+
+action({title:'울산 도심공항터미널',locations:['울산 태화강역','울산 신복교차로']},{});assert.equal(links.length,3);assert.equal(nodes.some(n=>n.text==='위치 2곳 보기'),true);console.log('Multiple locations: PASS');

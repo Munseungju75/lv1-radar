@@ -85,3 +85,27 @@ def article_date(page,url):
   except (ValueError,TypeError,RecursionError):continue
  valid={iso_day(d) for d in dates}
  return next(iter(valid)) if len(valid)==1 and '' not in valid else ''
+
+
+def article_location_text(page,url):
+ # Only identity-matched structured article fields. No menus, unrelated stories or raw HTML.
+ identity=article_identity(url)
+ if not identity:return ''
+ p=Metadata();p.feed(page)
+ if article_identity(p.canonical)!=identity:return ''
+ texts=[]
+ def visit(o):
+  if isinstance(o,list):
+   for x in o:visit(x)
+  elif isinstance(o,dict):
+   types=o.get('@type',[]);types=[types] if isinstance(types,str) else types
+   u=o.get('url') or o.get('mainEntityOfPage')
+   if isinstance(u,dict):u=u.get('@id')
+   if isinstance(types,list) and any(t in ('NewsArticle','Article','ReportageNewsArticle') for t in types) and isinstance(u,str) and article_identity(u)==identity:
+    for k in ('description','alternativeHeadline','articleBody'):
+     if isinstance(o.get(k),str):texts.append(o[k][:20000])
+   if '@graph' in o:visit(o['@graph'])
+ for block in p.blocks:
+  try:visit(json.loads(block))
+  except (ValueError,TypeError,RecursionError):continue
+ return '\n'.join(texts)[:20000]

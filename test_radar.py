@@ -1392,3 +1392,29 @@ class GroupFeedbackRegression(unittest.TestCase):
   payload=dict(version=c.SNAPSHOT_VERSION,retention_date=day.isoformat(),raw=raw,items=groups,diagnostics=[],coverage=[])
   self.assertTrue(c.validate_snapshot(payload,day))
   self.assertEqual({r['id'] for g in groups for r in [g]+g['related']},{r['id'] for r in raw})
+
+
+class MultipleLocationTests(unittest.TestCase):
+ def test_summary_candidates(self):
+  import collect as c
+  r=c.record('울산 도심공항터미널 유치 ‘청신호’…가덕도신공항 연계 추진','신문','https://example.com/a','2026-12-12','news','태화강역·신복교차로 후보...트램 등 연계')
+  self.assertEqual(r['locations'],['울산 신복교차로','울산 태화강역'])
+  self.assertEqual(c.extract_locations('울산 공장 신축','태화강역 참고 사례'),[])
+  self.assertEqual(c.extract_locations('부산 공장 신축','태화강역 후보'),[])
+ def test_location_round_trip(self):
+  import collect as c
+  import datetime as dt
+  day=dt.date(2026,12,13)
+  r=c.record('울산 도심공항터미널 유치 ‘청신호’…가덕도신공항 연계 추진','신문','https://example.com/a','2026-12-12','news','태화강역·신복교차로 후보')
+  raw=list(c.normalize_rows([r],day).values())
+  self.assertEqual(raw[0]['locations'],r['locations'])
+  self.assertEqual(c.group(raw)[0]['locations'],r['locations'])
+  self.assertEqual(c.clean_locations(['https://evil.example','울산 태화강역','울산 태화강역']),['울산 태화강역'])
+ def test_article_metadata_identity(self):
+  import json
+  from sources import article_location_text
+  url='https://www.iusm.co.kr/news/a'
+  data={'@type':'NewsArticle','url':url,'description':'태화강역·신복교차로 후보','articleBody':'후보지 검토 중'}
+  page='<link rel="canonical" href="'+url+'"><script type="application/ld+json">'+json.dumps(data)+'</script>'
+  self.assertIn('신복교차로',article_location_text(page,url))
+  self.assertEqual(article_location_text(page,url+'b'),'')

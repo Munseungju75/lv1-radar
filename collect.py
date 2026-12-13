@@ -8,7 +8,7 @@ _context=local()
 CAFE_LIMIT=200
 _cafe_count=0
 _cafe_lock=Lock()
-from sources import cafe_identity,cafe_date,article_identity,article_date
+from sources import cafe_identity,cafe_date,article_identity,article_date,article_location_text
 from urllib.parse import urlencode,urlsplit,urlunsplit,parse_qsl
 from email.utils import parsedate_to_datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -453,9 +453,14 @@ def verify_news(url):
   with build_opener(NoRedirect()).open(Request(url,headers={'User-Agent':'LX-Radar/97'}),timeout=request_timeout(8)) as r:
    data=r.read(1_000_001)
    if len(data)>1_000_000:return ''
-   return article_date(data.decode('utf-8',errors='replace'),url)
+   page=data.decode('utf-8',errors='replace')
+   verified=article_date(page,url)
+   if verified:
+    with _cafe_lock:_news_locations[url]=extract_locations('울산',article_location_text(page,url))
+   return verified
  except Exception:return ''
 _news_count=0
+_news_locations={}
 
 def canonical_url(url):
  # Keep article identifiers; remove only known tracking parameters.
@@ -499,6 +504,29 @@ def local_status(title,desc,bs,status):
  if not local:return 'review'
  return status
 
+# Store only short, explicit location search terms, never article bodies.
+LOCATION_NAMES={'태화강역':'울산 태화강역','신복교차로':'울산 신복교차로','월봉사':'울산 동구 월봉사'}
+def clean_locations(values):
+ if not isinstance(values,list):return []
+ return sorted(set(v for v in values if isinstance(v,str) and v in LOCATION_NAMES.values()))[:10]
+
+def extract_locations(title, description=''):
+ # Restricted gazetteer: names in candidate/site context only. No inferred coordinates.
+ if not re.search(r'울산',title):return []
+ out=[]
+ for text in (title,description):
+  for sentence in re.split(r'[\n。!?]|(?<=다)\.\s',text[:20000]):
+   if not re.search(r'후보|사업지|대상지|부지|건립|신축|조성|설치',sentence):continue
+   if re.search(r'인근과 무관|후보지에서 제외|후보지 제외|참고 사례|비교 사례',sentence):continue
+   for name,query in LOCATION_NAMES.items():
+    if name in sentence:out.append(query)
+ return clean_locations(out)
+
+def add_original_locations(row):
+ with _cafe_lock:extra=_news_locations.get(row['url'],[])
+ locations=clean_locations(row.get('locations',[])+(extra if '울산' in row['title'] else []))
+ if locations:row['locations']=locations
+
 def record(title,source,url,d,kind,desc=''):
  try:url=canonical_url(url)
  except (ValueError,TypeError):return None
@@ -507,7 +535,11 @@ def record(title,source,url,d,kind,desc=''):
  bs=branches(subject+' '+desc); status=local_status(subject,desc,bs,classify(title,desc))
  if re.search(OUTSIDE,title) and status=='excluded' and not re.search(r'부산|울산|기장군|울주군',title):bs=[]
  if kind=='cafe' and status!='excluded':status='review'
- return dict(id=hashlib.sha256((kind+'|'+url).encode()).hexdigest()[:24],title=title,source=source,url=url,date=d,kind=kind,status=status,branches=bs,common=len(bs)!=1,first_seen=now().date().isoformat())
+ row=dict(id=hashlib.sha256((kind+'|'+url).encode()).hexdigest()[:24],title=title,source=source,url=url,date=d,kind=kind,status=status,branches=bs,common=len(bs)!=1,first_seen=now().date().isoformat())
+ if kind=='news' and status!='excluded':
+  locations=extract_locations(title,desc)
+  if locations:row['locations']=locations
+ return row
 class PartialFetch(Exception):
  def __init__(self,rows,cause):self.rows=rows;self.cause=cause
 
@@ -557,7 +589,9 @@ def fetch(job,day,include_corrections=False):
     # Do not resolve Google redirect URLs or fetch unauthorized pages.
     if row['status']!='excluded' and article_identity(row['url']) and urlsplit(row['url']).hostname.removeprefix('www.') in MEDIA:
      verified=verify_news(row['url'])
-     if verified:row.update(date=verified,date_basis='original_verified')
+     if verified:
+      row.update(date=verified,date_basis='original_verified')
+      add_original_locations(row)
     rows.append(row)
   if entries and not rows:raise ValueError('feed has no usable article identifiers')
   if len(rows)<len(entries):cap=True
@@ -601,7 +635,9 @@ def fetch(job,day,include_corrections=False):
      candidate['date_basis']='naver_provided'
      verified=verify_news(url) if candidate['status']!='excluded' else ''
      candidate['date']=verified
-     if verified:candidate['date_basis']='original_verified'
+     if verified:
+      candidate['date_basis']='original_verified'
+      add_original_locations(candidate)
      elif candidate['status']=='news':candidate['status']='review'
     if candidate:rows.append(candidate)
    if entries and len(rows)==page_start:
@@ -666,6 +702,8 @@ def merge_record(a,b):
  out['first_seen']=min((v for v in (a['first_seen'],b['first_seen']) if v),default='')
  status_rank={'excluded':0,'review':1,'news':2}
  out['status']=max((a['status'],b['status']),key=lambda v:status_rank.get(v,0))
+ locations=clean_locations(a.get('locations',[])+b.get('locations',[]))
+ if locations:out['locations']=locations
  return out
 
 def expired_verified(x,day):
@@ -702,6 +740,8 @@ def normalize_rows(rows,day):
   if not url or (x['kind'],url) in expired_verified:continue
   key=hashlib.sha256((x['kind']+'|'+url).encode()).hexdigest()[:24]
   y={k:x[k] for k in ('title','source','date','kind','status','branches','common','date_basis') if k in x};y.update(id=key,url=url,first_seen=first_seen)
+  locations=clean_locations(x.get('locations'))
+  if locations:y['locations']=locations
   y['branches']=sorted(set(y['branches']))
   y['common']=y['common'] or len(y['branches'])!=1
   out[key]=merge_record(out[key],y) if key in out else y
