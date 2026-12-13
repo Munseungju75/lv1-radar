@@ -14,7 +14,7 @@ assert.equal(valid({kind:'cafe',date:'2026-02-28'}),false);assert.equal(valid({k
 const latestDate=new Function('valid',s.slice(s.indexOf('function latestDate'),s.indexOf('function render'))+';return latestDate')(i=>i.date>='2026-12-07'&&i.date<='2026-12-13');
 assert.equal(latestDate({date:'2026-12-08',related:[{date:'2026-12-12'},{date:'2026-12-14'}]}),'2026-12-12');console.log('Latest related publication sort: PASS');
 
-const snapshotValid=new Function(s.slice(s.indexOf('function snapshotValid'),s.indexOf('let loading=false'))+';return snapshotValid')();
+const snapshotValid=new Function(s.slice(s.indexOf('function snapshotValid'),s.indexOf('async function fetchSnapshot'))+';return snapshotValid')();
 const row={title:'사업',source:'신문',url:'https://example.com/a',date:'2026-12-12',kind:'news',status:'news',branches:['울산'],common:false};
 assert.equal(snapshotValid({version:58,items:[row]}),true);assert.equal(snapshotValid({version:58,items:[null]}),false);assert.equal(snapshotValid({version:58,items:[{...row,related:[null]}]}),false);assert.equal(snapshotValid({version:58,items:[],diagnostics:{}}),false);console.log('Snapshot validation: PASS');
 
@@ -25,7 +25,7 @@ assert.equal(snapshotValid({version:62,items:[row]}),true);console.log('v62 snap
 assert.equal(snapshotValid({version:63,items:[row]}),true);console.log('v63 snapshot compatibility: PASS');
 
 assert.equal(snapshotValid({version:64,items:[row]}),true);
-const staleSnapshot=new Function(s.slice(s.indexOf('function staleSnapshot'),s.indexOf('let loading=false'))+';return staleSnapshot')();
+const staleSnapshot=new Function(s.slice(s.indexOf('function staleSnapshot'),s.indexOf('async function fetchSnapshot'))+';return staleSnapshot')();
 const old={attempt:'2026-12-12T08:00:00+09:00'};
 assert.equal(staleSnapshot(old,{attempt:null}),true);assert.equal(staleSnapshot(old,{attempt:'invalid'}),true);assert.equal(staleSnapshot(old,{attempt:'2026-12-11T08:00:00+09:00'}),true);assert.equal(staleSnapshot(old,{attempt:'2026-12-12T18:00:00+09:00'}),false);assert.equal(staleSnapshot({},old),false);console.log('Snapshot freshness: PASS');
 
@@ -94,7 +94,7 @@ assert.equal(snapshotValid({version:96,items:[row]}),true);console.log('v96 comp
 
 assert.equal(snapshotValid({version:97,items:[row]}),true);console.log('v97 compatibility: PASS');
 
-const futureSnapshot=new Function(s.slice(s.indexOf('function futureSnapshot'),s.indexOf('let loading=false'))+';return futureSnapshot')();
+const futureSnapshot=new Function(s.slice(s.indexOf('function futureSnapshot'),s.indexOf('async function fetchSnapshot'))+';return futureSnapshot')();
 const currentTime=Date.parse('2026-12-13T08:00:00+09:00');
 assert.equal(futureSnapshot({retention_date:'2026-12-14'},'2026-12-13',currentTime),true);
 assert.equal(futureSnapshot({attempt:'2026-12-13T09:00:00+09:00'},'2026-12-13',currentTime),true);
@@ -104,3 +104,6 @@ console.log('Future snapshot guard: PASS');
 const orderFn=new Function('latestDate',s.slice(s.indexOf('function branchTitleOrder'),s.indexOf('function render'))+';return branchTitleOrder')(()=> '2026-12-12');
 const orderRows=[{title:'가',branches:['울산']},{title:'나',branches:['부산남부']},{title:'가',branches:['부산남부']},{title:'가',branches:[],common:true},{title:'가',branches:['부산중부']}];
 assert.deepEqual(orderRows.sort(orderFn).map(x=>[x.branches[0],x.title]),[['부산남부','가'],['부산남부','나'],['부산중부','가'],['울산','가'],[undefined,'가']]);console.log('Branch and Korean title order: PASS');
+
+const fetchSnapshot=new Function(s.slice(s.indexOf('async function fetchSnapshot'),s.indexOf('let loading=false'))+';return fetchSnapshot')();
+(async()=>{let calls=0;const result=await fetchSnapshot(async()=>{if(++calls===1)throw Error('network');return {ok:true,json:async()=>({items:[]})}},async()=>{},[50,50]);assert.deepEqual(result,{items:[]});assert.equal(calls,2);calls=0;await assert.rejects(fetchSnapshot(async()=>{calls++;throw Error('network')},async()=>{},[50,50,50]),/network/);assert.equal(calls,3);await assert.rejects(fetchSnapshot(async(url,{signal})=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('abort')))),async()=>{},[5]),/응답시간 초과/);assert.equal(s.includes('상한 의심'),false);console.log('Fetch retry, timeout and readable warning: PASS')})().catch(e=>{console.error(e);process.exitCode=1});
