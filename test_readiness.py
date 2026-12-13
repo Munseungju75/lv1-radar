@@ -69,3 +69,40 @@ class ReadinessTests(unittest.TestCase):
         result = assess(r)
         self.assertEqual(result['eligible_evidence'][0], dict(kind='rss', scope='부산일보', queries=2, queries_with_eligible=2, eligible_occurrences=5))
         self.assertFalse(result['recall_measured'])
+
+class NaverConnectionTests(unittest.TestCase):
+    def test_no_credentials(self):
+        from unittest.mock import patch
+        import probe
+        with patch.dict('os.environ', {}, clear=True), patch.object(c,'get') as get:
+            self.assertEqual(probe.naver_connection('news')['status'],'not_configured')
+            get.assert_not_called()
+
+    def test_single_page_empty_still_authenticated(self):
+        from unittest.mock import patch
+        import probe
+        with patch.dict('os.environ', {'NAVER_CLIENT_ID':'fake','NAVER_CLIENT_SECRET':'fake'}, clear=True), patch.object(c,'get',return_value=b'{"items":[]}') as get:
+            self.assertEqual(probe.naver_connection('cafe')['status'],'authenticated')
+            self.assertIn('cafearticle?',get.call_args.args[0])
+            self.assertIn('display=1',get.call_args.args[0])
+            get.assert_called_once()
+
+    def test_http_error_does_not_expose_secret(self):
+        from unittest.mock import patch
+        from urllib.error import HTTPError
+        import probe
+        with patch.dict('os.environ', {'NAVER_CLIENT_ID':'fake','NAVER_CLIENT_SECRET':'fake'}, clear=True), patch.object(c,'get',side_effect=HTTPError('https://example.com',401,'secret',{},None)):
+            result=probe.naver_connection('news')
+            self.assertEqual(result['error'],'HTTP 401')
+            self.assertNotIn('secret',str(result))
+
+    def test_invalid_response(self):
+        from unittest.mock import patch
+        import probe
+        with patch.dict('os.environ', {'NAVER_CLIENT_ID':'fake','NAVER_CLIENT_SECRET':'fake'}, clear=True), patch.object(c,'get',return_value=b'{"error":"secret"}'):
+            self.assertEqual(probe.naver_connection('news'),{'status':'invalid_response'})
+
+    def test_strict_keeps_failure(self):
+        r=ReadinessTests().report()
+        r['naver_connection']={'news':{'status':'authenticated'},'cafe':{'status':'failed'}}
+        self.assertFalse(assess(r)['source_probe_pass'])

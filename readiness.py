@@ -25,6 +25,8 @@ def assess(report):
         rows = [groups.get((kind, ds[0])) for ds in c.DISTRICTS.values()]
         providers[kind] = state(rows, len(c.DISTRICTS), 1)
     ready = all(x == 'responding' for x in [*papers.values(), *providers.values()]) and not report['configuration_errors']
+    if 'naver_connection' in report:
+        ready = ready and all(report['naver_connection'].get(k, {}).get('status') == 'authenticated' for k in ('news','cafe'))
     # A responding search is not necessarily a usable newsletter result.
     # Count per-query eligible rows separately; overlapping queries are not additive recall.
     evidence = {}
@@ -38,6 +40,7 @@ def assess(report):
     evidence_rows = [dict(kind=k[0], scope=k[1], **v) for k,v in sorted(evidence.items())]
     return {'newspapers': papers, 'naver': providers,
             'eligible_evidence': evidence_rows,
+            'naver_connection': report.get('naver_connection', {}),
             'configuration_errors': report['configuration_errors'],
             'source_probe_pass': ready,
             'recall_measured': False, 'deployment_verified': False}

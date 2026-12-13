@@ -1,5 +1,6 @@
 """Bounded live source smoke checks; prints aggregate counts only, never credentials or articles."""
 import json, os, time
+from urllib.parse import urlencode
 from concurrent.futures import ThreadPoolExecutor
 import collect as c
 
@@ -19,7 +20,7 @@ def probe(job, seconds=12):
     # A provider timestamp is not verified publication evidence for Naver or cafe.
     undated=sum(x.get('status')!='excluded' and (not x.get('date') or x.get('date_basis')=='naver_provided' or (x.get('kind')=='cafe' and x.get('date_basis')!='original_verified')) for x in rows)
     unique=c.normalize_rows(rows,day)
-    return dict(excluded=sum(x.get('status')=='excluded' for x in unique.values()),returned_candidates=len(rows),kind=job[0],scope=job[1],response_ok=error is None,error=error,partial_cause=partial_cause,cap=cap,complete=error is None and not cap and not undated,undated=undated,dated=sum(c.apply_precision(x)['status']=='news' for x in unique.values()),seconds=round(time.monotonic()-start,2))
+    return dict(excluded=sum(x.get('status')=='excluded' for x in unique.values()),returned_candidates=len(rows),kind=job[0],scope=job[1],response_ok=error is None,error=error,partial_cause=partial_cause,cap=cap,complete=error is None and not cap and not undated,undated=undated,dated=sum(x.get('status')!='excluded' for x in unique.values()),seconds=round(time.monotonic()-start,2))
 
 def select_jobs(jobs):
     # Exercise every newspaper topic, not just the first topic per publisher.
@@ -54,11 +55,35 @@ def error_counts(results):
             counts[label]=counts.get(label,0)+1
     return counts
 
+def naver_connection(kind, seconds=25):
+    """One result page, no article processing or storage; never expose response body."""
+    if kind not in ('news','cafe'):
+        raise ValueError('unsupported provider')
+    if not (os.getenv('NAVER_CLIENT_ID') and os.getenv('NAVER_CLIENT_SECRET')):
+        return {'status':'not_configured'}
+    headers={'User-Agent':'LX-Radar/97','X-NCP-APIGW-API-KEY-ID':os.environ['NAVER_CLIENT_ID'],'X-NCP-APIGW-API-KEY':os.environ['NAVER_CLIENT_SECRET']}
+    endpoint='news' if kind=='news' else 'cafearticle'
+    url='https://naverapihub.apigw.ntruss.com/search/v1/'+endpoint+'?'+urlencode(dict(query='부산 도시개발',display=1,start=1,sort='date',format='json'))
+    start=time.monotonic()
+    old=getattr(c._context,'deadline',None)
+    c._context.deadline=start+seconds
+    try:
+        data=json.loads(c.get(url,headers))
+        if not isinstance(data,dict) or not isinstance(data.get('items'),list):
+            return {'status':'invalid_response'}
+        return {'status':'authenticated','returned':len(data['items']),'seconds':round(time.monotonic()-start,2)}
+    except Exception as e:
+        return {'status':'failed','error':c.error_label(e),'seconds':round(time.monotonic()-start,2)}
+    finally:
+        if old is None:del c._context.deadline
+        else:c._context.deadline=old
+
 def run_report():
+    connections={k:naver_connection(k) for k in ('news','cafe')}
     errors=[]; jobs=c.plan(errors)
     selected=select_jobs(jobs)
     with ThreadPoolExecutor(max_workers=4) as pool: results=list(pool.map(probe,selected))
-    return dict(results=results,by_scope=summarize(results),error_counts=error_counts(results),configuration_errors=len(errors),naver_configured=any(j[0]=='cafe' for j in selected),naver_status={k:('attempted' if any(j[0]==k for j in selected) else 'not_configured') for k in ('news','cafe')},note='Smoke checks only; counts per query may overlap; not recall or complete coverage.')
+    return dict(naver_connection=connections,results=results,by_scope=summarize(results),error_counts=error_counts(results),configuration_errors=len(errors),naver_configured=any(j[0]=='cafe' for j in selected),naver_status={k:('attempted' if any(j[0]==k for j in selected) else 'not_configured') for k in ('news','cafe')},note='Smoke checks only; counts per query may overlap; not recall or complete coverage.')
 
 def main():
     print(json.dumps(run_report(),ensure_ascii=False,indent=2))
