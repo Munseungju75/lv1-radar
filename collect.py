@@ -80,10 +80,26 @@ RESTRICTION=r'토지거래허가구역\s*(?:재지정|연장|해제|지정)'
 EXTRA_NOISE=r"착공\s*촉구|경진대회|전기요금|수학여행|취득세|세수효과|세원\s*발굴|우수기관|장려상|제품화|산업생태계\s*연계|투자\s*종목|\[서치\s*e종목\]"
 DISTRACTION += "|" + EXTRA_NOISE
 ADVOCACY=r"촉구|추진\s*요구|반영\s*요구|유치\s*주장|개발계획에\s*담아야|계획에\s*담아야|시민단체.{0,60}(?:요구|주장|건의|제안|해야|담아야|성명)|정치권\s*건의"
+# Safety/quality support and agreements are not new cadastral-survey opportunities.
+# Do not mistake a project name, a future construction reference, or an agency
+# name (e.g. 국토안전관리원) for an actual physical project milestone.
+SAFETY_QUALITY_EVENT=r"안전\s*[·ㆍ・/·,ㆍ및과와\s-]*품질|품질\s*[·ㆍ・/·,및과와\s-]*안전|안전\s*(?:관리|확보|강화|점검|지원|진단|검사|대책|교육|컨설팅|협력|기술|전문기관|체계)|품질\s*(?:관리|확보|강화|점검|지원|검사|향상|보증|평가|컨설팅|전문기관|체계)|안전한\s*(?:공항|철도|도로|항만|건설|시공|공사|현장)|국토\s*안전\s*관리원"
+AGREEMENT_EVENT=r"협약|MOU|mou|양해각서|업무\s*협력|협력체계|상호\s*협력|맞손"
+# A separate, concrete land/project milestone can still be relevant. Mere
+# intentions or references to construction in an agreement are not enough.
+INDEPENDENT_LAND_STEP=r"(?:토지|용지|부지)\s*(?:보상|매입|수용|편입)\s*(?:착수|개시|확정|공고|계약\s*체결)|(?:부지|용지|택지|산업단지|산단)\s*조성\s*(?:공사\s*)?(?:발주|착공|수의계약\s*체결|계약\s*체결)|(?:실시계획|사업계획|건축)\s*(?:인가|승인|허가)\s*(?:확정|고시|취득)|(?:지적|경계|분할|현황)\s*측량\s*(?:발주|착수|계약\s*체결|입찰)"
+def non_sales_event(t):
+ pattern=SAFETY_QUALITY_EVENT+'|'+AGREEMENT_EVENT
+ if not re.search(pattern,t,flags=re.I):return False
+ # Only allow an independently stated concrete milestone, not the safety or
+ # cooperation clause itself. Commas are not sufficient to establish a new event.
+ clauses=re.split(r'…+|\.{2,}|[;；。]|[!?]|[\n]',t)
+ return not any(not re.search(pattern,part,flags=re.I) and re.search(INDEPENDENT_LAND_STEP,part) for part in clauses)
+
 def headline_gate(t):
  # Reject stale target years, not the publication year.
  if any(int(y)<now().year for y in re.findall(r"(20\d{2})년\s*(?:말|상반기|하반기)?\s*까지",t)):return "excluded"
- if re.search(COMPLETED,t) or re.search(NOISE+'|'+DISTRACTION+'|'+ADVOCACY,t):return 'excluded'
+ if non_sales_event(t) or re.search(COMPLETED,t) or re.search(NOISE+'|'+DISTRACTION+'|'+ADVOCACY,t):return 'excluded'
  if re.search(RESTRICTION,t) and not re.search(r'신규\s*조성|개발계획|실시계획|토지보상|착공|사업\s*추진',t):return 'review'
  if re.search(EXPLICIT_MEASURE,t):return 'news'
  if re.search(PROJECT,t) and re.search(PHYSICAL_ACTION+'|'+PLANNING,t):return 'news'
@@ -93,7 +109,7 @@ def headline_gate(t):
  return 'review' if re.search(PROJECT,t) else 'excluded'
 def classify(t,desc=''):
  status=headline_gate(t)
- if re.search(COMPLETED+'|'+NOISE+'|'+DISTRACTION+'|'+ADVOCACY,t):return 'excluded'
+ if non_sales_event(t) or re.search(COMPLETED+'|'+NOISE+'|'+DISTRACTION+'|'+ADVOCACY,t):return 'excluded'
  if status=='news':return status
  if status=='review' or (desc and headline_gate(desc)!='excluded'):return 'review'
  return 'excluded'

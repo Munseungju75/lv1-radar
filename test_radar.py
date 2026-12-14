@@ -286,8 +286,8 @@ class V51(unittest.TestCase):
    self.assertEqual(c.record(title,'신문','https://example.com/x','2026-12-12','news')['status'],status)
  def test_strict_dates(self):
   for date in ['20261212','2026-W50-6','2026-02-30',None]:self.assertFalse(c.weekly(date,dt.date(2026,12,12)))
- def test_external_with_local_summary_kept(self):
-  self.assertEqual(c.record('서울 기업 투자협약','신문','https://example.com/x','2026-12-12','news','울산 공장 신설')['status'],'review')
+ def test_agreement_only_not_rescued_by_local_summary(self):
+  self.assertEqual(c.record('서울 기업 투자협약','신문','https://example.com/x','2026-12-12','news','울산 공장 신설')['status'],'excluded')
  def test_local_city_full_name_and_substring(self):
   for title,branch in [('부산광역시 중구 청사 건립','부산남부'),('부산광역시 북구 도로 개설','부산중부'),('해운대구 공공시설 건립','부산동부')]:
    r=c.record(title,'신문','https://example.com/a','2026-12-12','news');self.assertEqual(r['status'],'news');self.assertIn(branch,r['branches'])
@@ -1508,3 +1508,39 @@ class FreshnessSearchTests(unittest.TestCase):
   day=dt.datetime(2026,12,14,tzinfo=c.KST)
   with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=day),patch.object(c,'plan',return_value=[('rss','부산','test when:2d')]),patch.object(c,'fetch',side_effect=[([],True)]+[([],False)]*3) as f:
    c.run();self.assertEqual(f.call_count,4)
+
+
+class SafetyQualityFeedback(unittest.TestCase):
+ titles=[
+  "가덕도신공항, 착공 전부터 '안전·품질' 전문기관 지원",
+  "가덕도신공항건설공단-국토안전관리원, 안전한 공항 건설 '맞손'",
+  "가덕도신공항건설공단, 국토안전관리원과 업무협약…설계 단계부터 안전",
+  "국토교통부, 가덕도신공항 설계부터 시공까지 안전·품질 관리 강화",
+  "국토부, 가덕도신공항 설계 단계부터 안전 확보에 최선",
+ ]
+ def row(self,t,i):
+  return c.record(t,'신문',f'https://example.com/sales-filter/{i}','2026-12-14','news','부지 조성 공사 관련 기사')
+ def test_reported_duplicate_noise_all_excluded(self):
+  rows=[self.row(t,i) for i,t in enumerate(self.titles)]
+  self.assertTrue(all(r['status']=='excluded' for r in rows))
+  self.assertFalse(any(r['status']!='excluded' for r in c.group(rows)))
+ def test_general_safety_quality_agreements_excluded(self):
+  for i,t in enumerate(['울산 산업단지 조성공사 안전관리 지원','부산 북항 재개발 공사 품질관리 강화','부산 공공청사 건립 관련 업무협약 체결','울산 공장 신축 안전한 건설 협력 MOU','부산 산업단지 조성 추진 투자협약']):
+   with self.subTest(t=t):self.assertEqual(self.row(t,i)['status'],'excluded')
+ def test_real_project_milestones_retained(self):
+  for i,t in enumerate(['가덕도신공항 부지 조성 공사 수의계약 드디어 눈앞에','가덕도신공항 부지 조성 공사 착공','가덕도신공항 토지보상 착수','부산 강서구 안전체험관 신축','울산 산업단지 조성 실시계획 인가','부산 산업단지 부지 조성 공사 발주…안전관리 강화','울산 공장 신축 부지 매입 계약 체결…업무협약']):
+   with self.subTest(t=t):self.assertEqual(self.row(t,i)['status'],'news')
+ def test_existing_snapshot_reclassified_at_publication(self):
+  import tempfile
+  from pathlib import Path
+  day=dt.date(2026,12,14)
+  rows=[self.row(t,i) for i,t in enumerate(self.titles+['가덕도신공항 부지 조성 공사 수의계약 드디어 눈앞에'])]
+  for r in rows:r.update(status='news',first_seen=day.isoformat())
+  raw=list(c.normalize_rows(rows,day).values())
+  old=dict(version=c.SNAPSHOT_VERSION,retention_date=day.isoformat(),raw=raw,items=c.group(raw),diagnostics=[],coverage=[])
+  self.assertTrue(c.validate_snapshot(old,day,allow_legacy_group=True))
+  with tempfile.TemporaryDirectory() as d,patch.object(c,'OUT',Path(d)/'data.json'):
+   payload=c.publish(old,{r['id']:r for r in raw},[],None,None,False,day)
+   self.assertEqual(sum(r['status']=='excluded' for r in payload['raw']),5)
+   self.assertEqual([r['title'] for r in payload['items'] if r['status']!='excluded'],[rows[-1]['title']])
+   self.assertTrue(c.validate_snapshot(payload,day))
