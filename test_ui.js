@@ -129,3 +129,8 @@ let links=[],nodes=[];const action=new Function('mapQueries','link','el',s.slice
 action({title:'울산 공장 신축'},{});assert.equal(nodes[0].disabled,true);assert.equal(links.length,0);action({title:'울산 동구 월봉사 건립'},{});assert.equal(links[0][1],'https://map.naver.com/p/search/'+encodeURIComponent('울산 동구 월봉사'));assert.ok(!s.includes("map.naver.com/p/search/'+encodeURIComponent(i.title)"));console.log('Location evidence and disabled action: PASS');
 
 action({title:'울산 도심공항터미널',locations:['울산 태화강역','울산 신복교차로']},{});assert.equal(links.length,3);assert.equal(nodes.some(n=>n.text==='위치 2곳 보기'),true);console.log('Multiple locations: PASS');
+
+const newestOrder=new Function('latestDate',s.slice(s.indexOf('function branchTitleOrder'),s.indexOf('function render'))+';return latestOrder')(i=>[i.date,...(i.related||[]).map(r=>r.date)].sort().at(-1));
+const freshnessRows=[{title:'가',branches:['부산남부'],date:'2026-12-09'},{title:'나',branches:['울산'],date:'2026-12-14'},{title:'다',branches:['기장'],date:'2026-12-10',related:[{date:'2026-12-13'}]}];
+assert.deepEqual(freshnessRows.sort(newestOrder).map(x=>x.title),['나','다','가']);
+assert.ok(s.includes('최신 관련 보도:'));assert.ok(s.includes('오늘자 수집 기사 없음'));assert.ok(s.includes('최신 수집자료 보기'));assert.ok(fs.readFileSync('site/index.html','utf8').includes('id="independentCafe"'));console.log('Freshness and independent cafe: PASS');

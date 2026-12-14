@@ -320,6 +320,11 @@ def plan(config_errors=None, *, publication=False):
   for t in TOPICS:jobs.append(('rss',r,f'{r} ({t}) when:8d'))
  for domain,m in MEDIA.items():
   for t in TOPICS:jobs.append(('rss',m,f'site:{domain} ({t}) when:8d'))
+ # Recent searches are independent of the 8-day recall pass, so newer
+ # results need not compete with a full week of ranked search results.
+ if publication:
+  recent=[(k,scope,q.replace('when:8d','when:2d')) for k,scope,q in jobs if k=='rss' and ((scope in ('부산','울산') and q.startswith(scope+' (')) or scope in MEDIA.values())]
+  jobs=recent+jobs
  if not publication and os.getenv('NAVER_CLIENT_ID') and os.getenv('NAVER_CLIENT_SECRET'):
   for ds in DISTRICTS.values():
    for d in ds:
@@ -962,7 +967,7 @@ def run():
  def split_worker(job):
   _context.deadline=deadline
   rows=[]; failures=[]; unresolved=False
-  for offset in range(7):
+  for offset in range(3 if re.search(r'when:2d\b',job[2]) else 7):
    if budget_expired():failures.append('budget exhausted');unresolved=True;break
    d=day-dt.timedelta(days=offset)
    q=re.sub(r'when:\d+d','',job[2])+f' after:{d-dt.timedelta(days=1)} before:{d+dt.timedelta(days=1)}'

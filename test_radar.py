@@ -561,7 +561,7 @@ class V62Tests(unittest.TestCase):
   import tempfile,json
   from pathlib import Path
   with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.dict('os.environ',{'RADAR_AUTHORIZED_FEEDS':'[]'},clear=True),patch.object(c,'fetch',return_value=([],False)):
-   c.run();out=json.loads(c.OUT.read_text());self.assertEqual(len(out['diagnostics']),205);self.assertFalse(out['verification']['direct']);self.assertEqual(sum(x['error']=='InvalidFeedConfig' for x in out['diagnostics']),1)
+   c.run();out=json.loads(c.OUT.read_text());self.assertEqual(len(out['diagnostics']),253);self.assertFalse(out['verification']['direct']);self.assertEqual(sum(x['error']=='InvalidFeedConfig' for x in out['diagnostics']),1)
  @patch.object(c,'now',return_value=dt.datetime(2026,12,12,tzinfo=c.KST))
  def test_invalid_nested_branch_does_not_abort(self,_clock):
   a=c.record('울산 산단 착공','신문','https://example.com/a','2026-12-12','news');self.assertEqual(list(c.normalize_rows([dict(a,branches=[{}]),a],dt.date(2026,12,12)).values()),[a])
@@ -1423,7 +1423,7 @@ class NaverPublicationSeparationTests(unittest.TestCase):
  def test_publication_plan_excludes_naver_even_with_credentials(self):
   with patch.dict('os.environ',{'NAVER_CLIENT_ID':'test','NAVER_CLIENT_SECRET':'test'},clear=True):
    jobs=c.plan(publication=True)
-   self.assertEqual(len(jobs),204);self.assertTrue(all(j[0]=='rss' for j in jobs))
+   self.assertEqual(len(jobs),252);self.assertTrue(all(j[0]=='rss' for j in jobs))
    self.assertEqual(len(c.plan()),498)
  def test_mixed_legacy_data_not_republished(self):
   old=dict(naver=True,raw=[{'title':'mixed'}],items=[{}],diagnostics=[],last_success='old')
@@ -1465,3 +1465,46 @@ class DistrictDedupSafetyTests(unittest.TestCase):
   self.assertEqual(len(c.group(rows)),2)
   for item in c.group(rows):
    self.assertFalse(any(c.district_conflict(item,r) for r in item['related']))
+
+class PriorGroupingMigrationTests(unittest.TestCase):
+ def fixture(self):
+  day=dt.date(2026,12,13)
+  rows=[c.record('부산 동래구 노후 학교 복합시설 신축 추진','신문',f'https://example.com/migration/{i}',day.isoformat(),'news') for i in range(2)]
+  rows[1]['title']='부산 금정구 노후 학교 복합시설 신축 추진'
+  raw=list(c.normalize_rows(rows,day).values());a,b=raw
+  oldgroup=dict(a,related=[b],member_branches=a['branches'],member_common=a['common'])
+  return day,dict(version=c.SNAPSHOT_VERSION,retention_date=day.isoformat(),raw=raw,items=[oldgroup],diagnostics=[],coverage=[])
+ def test_old_cross_district_group_can_be_read_but_not_published(self):
+  day,p=self.fixture();self.assertTrue(c.validate_snapshot(p,day,allow_legacy_group=True))
+  with self.assertRaises(ValueError):c.validate_snapshot(p,day)
+  p['items']=c.group(p['raw']);self.assertEqual(len(p['items']),2);self.assertTrue(c.validate_snapshot(p,day))
+ def test_missing_duplicate_or_modified_member_rejected(self):
+  import copy
+  day,p=self.fixture()
+  for bad in ('missing','duplicate','modified','branch','id'):
+   q=json.loads(json.dumps(p));g=q['items'][0]
+   if bad=='missing':g['related']=[]
+   elif bad=='duplicate':g['related']*=2
+   elif bad=='modified':g['related'][0]['title']='변조'
+   elif bad=='branch':g['branches']=[]
+   else:g['id']=[]
+   with self.subTest(bad=bad),self.assertRaises(ValueError):c.validate_snapshot(q,day,allow_legacy_group=True)
+
+class FreshnessSearchTests(unittest.TestCase):
+ def test_recent_publication_searches_add_coverage_without_removing_base(self):
+  with patch.dict('os.environ',{},clear=True):
+   base=c.plan();jobs=c.plan(publication=True)
+  recent=[j for j in jobs if 'when:2d' in j[2]]
+  self.assertEqual(len(recent),48)
+  self.assertEqual(set(j[1] for j in recent),set(c.MEDIA.values())|{'부산','울산'})
+  self.assertEqual(set(jobs)-set(recent),set(base))
+  self.assertEqual(len(set(jobs)),len(jobs))
+  scheduled=list(c.fair_jobs(jobs))
+  for scope in set(j[1] for j in recent):
+   self.assertIn('when:2d',next(j[2] for j in scheduled if j[1]==scope))
+ def test_recent_split_bounded(self):
+  import tempfile
+  from pathlib import Path
+  day=dt.datetime(2026,12,14,tzinfo=c.KST)
+  with tempfile.TemporaryDirectory() as td,patch.object(c,'OUT',Path(td)/'data.json'),patch.object(c,'now',return_value=day),patch.object(c,'plan',return_value=[('rss','부산','test when:2d')]),patch.object(c,'fetch',side_effect=[([],True)]+[([],False)]*3) as f:
+   c.run();self.assertEqual(f.call_count,4)
