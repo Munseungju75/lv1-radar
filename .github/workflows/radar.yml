@@ -17,14 +17,16 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: '0 23 * * *'
-    - cron: '0 9 * * *'
-    - cron: '0 15 * * *'
+    - cron: '0 23 * * *' # 08:00 KST
+    - cron: '0 3 * * *'  # 12:00 KST
+    - cron: '0 9 * * *'  # 18:00 KST
+    - cron: '0 15 * * *' # 00:00 KST retention only
 permissions:
   contents: read
   pages: none
   id-token: none
 concurrency:
+  # Read-only runs must not replace a queued publication.
   group: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.diagnostic_only)) && 'radar-publication' || format('radar-check-{0}', github.run_id) }}
   cancel-in-progress: false
 jobs:
