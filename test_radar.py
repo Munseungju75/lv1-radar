@@ -1544,3 +1544,175 @@ class SafetyQualityFeedback(unittest.TestCase):
    self.assertEqual(sum(r['status']=='excluded' for r in payload['raw']),5)
    self.assertEqual([r['title'] for r in payload['items'] if r['status']!='excluded'],[rows[-1]['title']])
    self.assertTrue(c.validate_snapshot(payload,day))
+
+
+# 2026-12-18 screen feedback; titles transcribed from supplied captures.
+G={
+'gadeok':[
+'최인호 "특별법 통과되면 2월께 가덕신공항 우선시공분 착공식"',
+'최인호 수석 “내년 2월 가덕도신공항 착공 추진”',
+'최인호 정무수석 “가덕도신공항 착공식, 대통령 참석시키겠다”',
+'가덕도신공항 건설공사 속도 낸다...국토부·공단 협력과제 11개로 축소',
+'가덕도신공항 내년 본공사 착공 앞두고 협력 체계 재편 추진...31개 과제 11개로',
+'가덕도신공항 내년 본공사 추진...거버넌스 11개 과제로 재편',
+],
+'daeojeo':[
+'부산 대저 1만 8000가구 주택지구 실시설계…내년 부지 조성공사 발주',
+'부산 대저 공공택지지구 내년 발주...3조6000억원 투입',
+'부산 대저 공공주택지구 사업, 공사 실시설계 순항',
+'부산도시공사, 부산대저 공공주택 조성 박차...1만7973세대 규모',
+'서부산권 미래형 자족신도시 ‘부산대저 공공주택지구’ 조성 본격화',
+],
+'ulsan':[
+'울산시 친환경 미래차 거점 자동차 일반산단 18일 착공',
+'울산시, 2660억 원 미래차 산단 착공...부울경 4대 산업 육성 논의',
+'울산시, 52만㎡ 규모 친환경 자동차 일반산단 조성',
+'울산시, 친환경차 일반산업단지 착공',
+'울산에 전기차 부품·협력사 산업단지 짓는다',
+],
+'jungri':[
+'[부산소식] 영도 옛 예비군훈련장에 51만㎡ 체류형 관광단지 조성 등',
+'부산 중리산 관광단지 조성 확정...조승환 영도의 미래 성장동력',
+'부산 영도 옛 예비군훈련장에 체류형 관광단지 조성',
+'부산 영도 중리산 51만㎡ 국유지 개발...체류형 관광단지 조성 본격화',
+'부산 영도 중리산 51만㎡ 체류형 관광단지 조성...지방공사 국유지 위탁개발 첫 사례',
+'부산 영도 중리산 옛 예비군훈련장 부지에 체류형 관광단지 조성 정부 승인...반려동물 친화 공간 들어선다',
+'부산 영도 중리산 옛 예비군훈련장에 체류형 관광단지 조성',
+'부산 영도 중리산 일원 체류형 관광단지 조성',
+'부산 영도 중리산에 51만㎡ 체류형 관광단지 조성...2031년까지 추진',
+'부산 영도 중리산에 51만㎡ 체류형 관광단지 조성...정부 승인',
+'부산 영도 중리산에 체류형 관광단지 조성...정부 승인',
+'부산 중리산 옛 예비군훈련장에 체류형 관광단지 조성',
+'부산, 재정 투입없이 중리산 관광단지 짓는다',
+'부산시, 영도 100년 부활 프로젝트 탄력...중리산 관광단지 승인',
+'부산시, 영도 중리산 체류형 관광단지 정부 최종 승인...지방공사 국유재산 위탁개발 전국 첫 사례',
+'부산시, 영도 옛 예비군훈련장에 대규모 체류형 관광단지 조성한다',
+'부산시, 영도 중리산 51만㎡ 체류형 관광단지 조성',
+'부산시, 영도 중리산 51만㎡에 대규모 체류형 관광단지 조성...정부 최종 승인',
+'부산시, 영도 중리산 옛 예비군훈련장에 대규모 체류형 관광단지 조성',
+],
+}
+EX=[
+"'바다 위 공사' 안전 먼저 챙긴다... 가덕도신공항, 설계 단계부터 위험요인 점검",
+"가덕도신공항 건설에는 무엇보다 안전이 제일",
+"조류충돌 위험·연약지반 매립...가덕도신공항, 안전 담보로 한 위험한 도박",
+"연약지반·높은 파도 넘는다...가덕도신공항 설계부터 안전성 점검",
+"[사설] 가덕도신공항 착공 해 넘겨...정부 실행 의지 보여라",
+"가덕도신공항건설공단 비상임이사 모집",
+"울산시 공공건설 공사비 327억 원 절감...자동차산단서만 91억 원",
+"부산 사직야구장 재건축 추진...시민 7만7106명 서명",
+"부산 화목타운 소규모재건축 지장물 정비·전기정보통신소방 감리 업체 선정",
+"부산 동래럭키 재건축 정비업체 선정 논란...추진위 A업체 특정업체 몰아주기 사실과 전혀 달라",
+"부산시의회 이열 의원, 1면 조성에 1억~2억 드는 공영주차장 대신 동네 상가·빈터 지원하여 개방하자",
+"채창섭 부산시의원, 공공재개발 사업자 부담 완화 추진",
+"채창섭 부산시의원, 공공재개발 주택 건설비율 70%→50% 완화 추진",
+"통합검사장 부지 확보·마약 적발 공로...부산세관, 올해 직원 포상",
+"희림, 가덕도신공항 설계용역 계약금액 290억 원으로 정정...종료일 2029년 말",
+"부산 명지·녹산산단, 청년 인력난 해법 찾는다...공동 통근버스·상생기숙사 추진 논의",
+"부산 재개발·재건축 거물 업체, 수상한 선정 정황",
+]
+
+class Dec18ProjectGrouping(unittest.TestCase):
+ def row(self,t,i=0,day='2026-12-17'):
+  return c.record(t,'신문'+str(i),f'https://example.com/dec18/{i}',day,'news')
+
+ def test_user_screenshot_groups(self):
+  for key,titles in G.items():
+   with self.subTest(project=key):
+    rows=[self.row(t,i) for i,t in enumerate(titles)]
+    groups=[r for r in c.group(rows) if r['status']=='news']
+    self.assertEqual(len(groups),1)
+    self.assertEqual(1+len(groups[0]['related']),sum(r['status']=='news' for r in rows))
+    self.assertEqual(c.group(rows),c.group(list(reversed(rows))))
+    if key=='jungri':self.assertEqual(groups[0]['branches'],['부산중부'])
+    if key=='gadeok':self.assertNotIn('대통령 참석',groups[0]['title'])
+
+ def test_irrelevant_headlines_and_prior_reclassification(self):
+  for i,t in enumerate(EX):
+   with self.subTest(title=t):
+    r=self.row(t,i)
+    self.assertEqual(r['status'],'excluded')
+    self.assertEqual(c.apply_precision(dict(r,status='news'))['status'],'excluded')
+
+ def test_identical_local_title_unknown_branch(self):
+  a=self.row('부산 대규모 복합물류단지 조성 계획 발표',1)
+  b=self.row(a['title'],2,'2026-12-13')
+  self.assertEqual(a['branches'],[])
+  self.assertTrue(c.similar(a,b))
+  self.assertEqual(len(c.group([a,b])),1)
+
+ def test_three_informative_words_with_common_scope(self):
+  a=self.row('부산 미래형 해양 복합물류단지 조성 본격 추진',1)
+  b=self.row('부산 해양 미래형 복합물류단지 공사 실시설계',2)
+  self.assertEqual(a['branches'],[])
+  self.assertTrue(c.similar(a,b))
+  self.assertEqual(len(c.group([a,b])),1)
+
+ def test_exact_site_matching(self):
+  a=self.row('부산 강서구 명지동 123-4 물류단지 조성',1)
+  b=self.row('부산 강서구 명지동 123-4 사업부지 토지보상 착수',2)
+  self.assertTrue(c.similar(a,b))
+  self.assertEqual(len(c.group([a,b])),1)
+  d=self.row('부산 강서구 명지동 125 물류단지 조성',3)
+  self.assertFalse(c.similar(a,d))
+  self.assertEqual(len(c.group([a,d])),2)
+
+ def test_area_unit_and_locality_matching(self):
+  a=self.row('부산 강서구 천가동 51만㎡에 산업단지 조성',1)
+  b=self.row('부산 강서구 천가동 510,000m² 산업단지 착공',2)
+  h=self.row('부산 강서구 천가동 51ha 산업단지 건설',3)
+  d=self.row('부산 강서구 눌차동 51만㎡ 산업단지 조성',4)
+  self.assertEqual(c.land_areas(a['title']),{510000})
+  self.assertEqual(c.land_areas(a['title']),c.land_areas(b['title']))
+  self.assertEqual(c.land_areas(a['title']),c.land_areas(h['title']))
+  self.assertEqual(len(c.group([a,b,h])),1)
+  self.assertFalse(c.similar(a,d))
+  self.assertNotEqual(c.land_areas('부산 강서구 건축 연면적 51만㎡'),{510000})
+  self.assertEqual(c.land_areas('부산 개발비 51억원'),set())
+
+ def test_different_projects_and_phases_remain_visible(self):
+  for t,u in [
+   ('울산 친환경차 일반산업단지 착공','HD현대일렉트릭, 울산 전력변압기·발전기 신공장 건립'),
+   ('울산 북구 친환경 자동차 산업단지 착공','울산 울주군 전기차 부품 산업단지 조성'),
+   ('부산 대저 공공주택지구 1단계 착공','부산 대저 공공주택지구 2단계 착공'),
+   ('부산 강서구 명지동 123 물류단지 조성','부산 강서구 명지동 125 물류단지 조성'),
+  ]:
+   with self.subTest(t=t,u=u):
+    self.assertFalse(c.similar(self.row(t,1),self.row(u,2)))
+    self.assertEqual(len(c.group([self.row(t,1),self.row(u,2)])),2)
+
+ def test_same_area_alone_does_not_merge(self):
+  a=self.row('부산 51만㎡ 물류단지 조성',1)
+  b=self.row('부산 51만㎡ 관광단지 조성',2)
+  self.assertFalse(c.similar(a,b))
+
+ def test_same_location_list_and_new_location_backfill(self):
+  a=self.row('울산 월봉사 전통문화체험관 건립',1)
+  b=self.row('울산 동구 월봉사 전통문화체험관 신축',2)
+  self.assertTrue(c.similar(a,b))
+  r=self.row('부산 영도 중리산 체류형 관광단지 조성',3)
+  r.pop('locations',None)
+  self.assertEqual(c.apply_precision(r)['locations'],['부산 영도구 중리산'])
+
+ def test_old_snapshot_rebuilt_and_lossless(self):
+  import tempfile
+  from pathlib import Path
+  day=dt.date(2026,12,18)
+  titles=G['jungri']+G['daeojeo']+G['ulsan']+G['gadeok']+EX
+  rows=[self.row(t,i) for i,t in enumerate(titles)]
+  for r in rows:r.update(status='news',first_seen=day.isoformat())
+  raw=list(c.normalize_rows(rows,day).values())
+  old=dict(version=c.SNAPSHOT_VERSION,retention_date=day.isoformat(),raw=raw,items=c.group(raw,c.legacy_similar),diagnostics=[],coverage=[])
+  self.assertTrue(c.validate_snapshot(old,day,allow_legacy_group=True))
+  with tempfile.TemporaryDirectory() as d,patch.object(c,'OUT',Path(d)/'data.json'):
+   payload=c.publish(old,{r['id']:r for r in raw},[],None,None,False,day)
+   self.assertEqual(len([r for r in payload['items'] if r['status']=='news']),4)
+   self.assertEqual(len(payload['raw']),len(rows))
+   self.assertEqual(payload['filter_revision'],'2026-12-18-project-v1')
+   self.assertTrue(c.validate_snapshot(payload,day))
+
+ def test_same_district_different_named_locality(self):
+  a=self.row('부산 강서구 대저 51만㎡ 산업단지 조성',1)
+  b=self.row('부산 강서구 명지 51만㎡ 산업단지 조성',2)
+  self.assertFalse(c.similar(a,b))
+  self.assertEqual(len(c.group([a,b])),2)

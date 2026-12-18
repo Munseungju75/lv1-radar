@@ -134,3 +134,8 @@ const newestOrder=new Function('latestDate',s.slice(s.indexOf('function branchTi
 const freshnessRows=[{title:'가',branches:['부산남부'],date:'2026-12-09'},{title:'나',branches:['울산'],date:'2026-12-14'},{title:'다',branches:['기장'],date:'2026-12-10',related:[{date:'2026-12-13'}]}];
 assert.deepEqual(freshnessRows.sort(newestOrder).map(x=>x.title),['나','다','가']);
 assert.ok(s.includes('최신 관련 보도:'));assert.ok(s.includes('오늘자 수집 기사 없음'));assert.ok(s.includes('최신 수집자료 보기'));assert.ok(fs.readFileSync('site/index.html','utf8').includes('id="independentCafe"'));console.log('Freshness and independent cafe: PASS');
+
+assert.deepEqual(mapQueries({title:'부산 영도 중리산 관광단지 조성',locations:['부산 영도구 중리산']}),['부산 영도구 중리산']);
+assert.equal(mapQuery({title:'부산 강서구 명지동 51만㎡ 물류단지 조성'}),'');
+assert.equal(mapQuery({title:'부산 강서구 명지동 510,000㎡ 물류단지 조성'}),'');
+links.length=0;nodes.length=0;action({title:'부산 영도 관광단지 조성',related:[{title:'부산 영도 중리산 관광단지 조성',locations:['부산 영도구 중리산']}]},{});assert.equal(links.length,1);assert.equal(links[0][1],'https://map.naver.com/p/search/'+encodeURIComponent('부산 영도구 중리산'));console.log('Project group location and area guard: PASS');
