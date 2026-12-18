@@ -110,16 +110,16 @@ const fetchSnapshot=new Function(s.slice(s.indexOf('async function fetchSnapshot
 
 const mapQuery=new Function(s.slice(s.indexOf('function mapQueries('),s.indexOf('function locationAction('))+';return mapQuery')();
 assert.equal(mapQuery({title:"울산 동구 월봉사에 '전통문화체험관' 건립"}),'울산 동구 월봉사');
-assert.equal(mapQuery({title:'울산, 올해 특교세 230억 확보…옛 삼호교 복구·장생포 도로 확장 탄력'}),'');
+assert.equal(mapQuery({title:'울산, 올해 특교세 230억 확보…옛 삼호교 복구·장생포 도로 확장 탄력'}),'울산 삼호교');
 assert.equal(mapQuery({title:'정부, 16조 4,000억원 기업투자 지원…당진·울산 AI 데이터센터 건립 속도'}),'');
 assert.equal(mapQuery({title:'부산 강서구 명지동 123-4 부지 조성'}),'부산 강서구 명지동 123-4');
 assert.equal(mapQuery({title:'울산 남구 삼산로 123 공장 신축'}),'울산 남구 삼산로 123');
 assert.equal(mapQuery({title:'부산 북항 돔 아레나 건립 논의'}),'부산 북항');
-assert.equal(mapQuery({title:'부산 강서구 산업단지 조성 추진'}),'');
+assert.equal(mapQuery({title:'부산 강서구 산업단지 조성 추진'}),'부산 강서구');
 assert.equal(mapQuery({title:'부산 강서구 명지동 123-4 및 부산 강서구 명지동 125 부지 조성'}),'부산 강서구 명지동 123-4');
 assert.equal(mapQuery({title:'부산과 울산 월봉사 건립 논의'}),'');
 assert.equal(mapQuery({title:'월봉사 건립'}),'');
-assert.equal(mapQuery({title:'부산 강서구 명지동 123억 확보'}),'');
+assert.equal(mapQuery({title:'부산 강서구 명지동 123억 확보'}),'부산 강서구 명지동');
 const mapQueries=new Function(s.slice(s.indexOf('function mapQueries('),s.indexOf('function locationAction('))+';return mapQueries')();
 assert.deepEqual(mapQueries({title:'울산 도심공항터미널 유치',locations:['울산 태화강역','울산 신복교차로']}),['울산 태화강역','울산 신복교차로']);
 assert.deepEqual(mapQueries({title:'울산 도심공항터미널 유치'}),[]);
@@ -136,6 +136,46 @@ assert.deepEqual(freshnessRows.sort(newestOrder).map(x=>x.title),['나','다','�
 assert.ok(s.includes('최신 관련 보도:'));assert.ok(s.includes('오늘자 수집 기사 없음'));assert.ok(s.includes('최신 수집자료 보기'));assert.ok(fs.readFileSync('site/index.html','utf8').includes('id="independentCafe"'));console.log('Freshness and independent cafe: PASS');
 
 assert.deepEqual(mapQueries({title:'부산 영도 중리산 관광단지 조성',locations:['부산 영도구 중리산']}),['부산 영도구 중리산']);
-assert.equal(mapQuery({title:'부산 강서구 명지동 51만㎡ 물류단지 조성'}),'');
-assert.equal(mapQuery({title:'부산 강서구 명지동 510,000㎡ 물류단지 조성'}),'');
+assert.equal(mapQuery({title:'부산 강서구 명지동 51만㎡ 물류단지 조성'}),'부산 강서구 명지동');
+assert.equal(mapQuery({title:'부산 강서구 명지동 510,000㎡ 물류단지 조성'}),'부산 강서구 명지동');
 links.length=0;nodes.length=0;action({title:'부산 영도 관광단지 조성',related:[{title:'부산 영도 중리산 관광단지 조성',locations:['부산 영도구 중리산']}]},{});assert.equal(links.length,1);assert.equal(links[0][1],'https://map.naver.com/p/search/'+encodeURIComponent('부산 영도구 중리산'));console.log('Project group location and area guard: PASS');
+
+
+// 2026-12-19: title-based location query expansion, without inventing parcel numbers.
+const suppliedLocationTitles=[
+ ['김상욱 울산시장 남신항 에너지허브 2단계 조성 등 7대 현안 정부 지원 건의',['울산 남신항']],
+ ['울산 남구 ‘옥동 어울림복합센터’ 첫 삽... 원도심 활성화 거점 조성',['울산 남구 옥동 어울림복합센터','울산 남구 옥동']],
+ ['울산 남구 홈플러스 부지 주상복합 건립 통과',['울산 남구 홈플러스']],
+ ['울산 동구 서부동·북구 염포동 일원에 자동차산단 조성…52만㎡ 규모',['울산 동구 서부동','울산 북구 염포동']],
+ ['울산, 올해 특교세 230억 확보…옛 삼호교 복구·장생포 도로 확장 탄력',['울산 삼호교','울산 장생포']],
+ ['울산시 자동차 일반산단 18일 착공…2660억원 투입',['울산 친환경 자동차 일반산업단지']],
+ ['울산시, 친환경차 일반산업단지 착공',['울산 친환경 자동차 일반산업단지']],
+ ['HD현대일렉트릭, 울산 전력변압기·발전기 신공장 건립',['울산 HD현대일렉트릭']]
+];
+for(const [title,expected] of suppliedLocationTitles)assert.deepEqual(mapQueries({title}),expected,title);
+console.log('Eight user-provided title location cases: PASS');
+assert.deepEqual(mapQueries({title:'울산 남구 삼산동·달동 일원 도로 확장'}),['울산 남구 삼산동','울산 남구 달동']);
+assert.deepEqual(mapQueries({title:'부산 기장군 정관읍 달산리 100번지 공장 신축'}),['부산 기장군 정관읍 달산리 100번지']);
+assert.deepEqual(mapQueries({title:'부산 사직야구장 재건축'}),['부산 사직야구장']);
+assert.deepEqual(mapQueries({title:'부산 강서구 명지동 및 울산 남구 삼산동 보상 추진'}),['부산 강서구 명지동','울산 남구 삼산동']);
+assert.deepEqual(mapQueries({title:'옥동 어울림복합센터 건립',branches:['울산'],common:false}),['울산 어울림복합센터','울산 옥동']);
+assert.deepEqual(mapQueries({title:'서울 본사 공장 신축',branches:['울산'],common:false}),[]);
+assert.deepEqual(mapQueries({title:'울산 공장 신축'},true),[]);
+assert.equal(mapQueries({title:'울산 남구 홈플러스 부지 주상복합 건립'},true)[0].kind,'business');
+assert.equal(mapQueries({title:'부산 강서구 산업단지 조성'},true)[0].kind,'region');
+assert.equal(mapQueries({title:'부산 강서구 명지동 510,000㎡ 산업단지 조성'},true)[0].kind,'area');
+assert.equal(mapQueries({title:'부산 강서구 명지동 123-4 산업단지 조성'},true)[0].kind,'address');
+links.length=0;nodes.length=0;action({title:'울산 남구 홈플러스 부지 주상복합 건립'},{});assert.equal(links[0][0],'참고 위치 검색 ↗');assert.equal(links[0][1],'https://map.naver.com/p/search/'+encodeURIComponent('울산 남구 홈플러스'));
+links.length=0;nodes.length=0;action({title:'울산 남구 산업단지 조성'},{});assert.equal(links[0][0],'지역 검색 ↗');
+links.length=0;nodes.length=0;action({title:'울산 동구 서부동·북구 염포동 일원에 자동차산단 조성'},{});assert.equal(links.length,2);
+links.length=0;nodes.length=0;action({title:'울산 남구 산업단지 조성',related:[{title:'울산 남구 삼산동 산업단지 조성'}]},{});assert.equal(links.length,1);assert.equal(links[0][1],'https://map.naver.com/p/search/'+encodeURIComponent('울산 남구 삼산동'));
+const page=fs.readFileSync('site/index.html','utf8');
+assert.ok(page.indexOf('자동 검색에서 수집되지 않은 신문기사가 있을 수 있습니다.')<page.indexOf('id="health"'));
+assert.ok(page.includes('타 신문 및 지역 언론사 기사도 적극적으로 직접 검색하여 확인'));
+assert.ok(page.includes('id="pressJump" href="#pressPanel"'));assert.ok(page.includes('id="pressPanel"'));assert.ok(page.includes("p.open=true;p.scrollIntoView"));
+console.log('Location confidence, grouped links and newspaper reminder: PASS');
+
+assert.equal(mapQuery({title:'울산 삼산로 123 공장 신축'}),'울산 삼산로 123');
+assert.equal(mapQuery({title:'울산 옥동 123-4 부지 조성'}),'울산 옥동 123-4');
+assert.equal(mapQuery({title:'울산 옥동 51만㎡ 개발'}),'울산 옥동');
+assert.ok(s.includes('전체 언론사 최신 뉴스 : '));console.log('Address without district and all-media search: PASS');
