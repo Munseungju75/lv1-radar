@@ -170,8 +170,9 @@ links.length=0;nodes.length=0;action({title:'울산 남구 산업단지 조성'}
 links.length=0;nodes.length=0;action({title:'울산 동구 서부동·북구 염포동 일원에 자동차산단 조성'},{});assert.equal(links.length,2);
 links.length=0;nodes.length=0;action({title:'울산 남구 산업단지 조성',related:[{title:'울산 남구 삼산동 산업단지 조성'}]},{});assert.equal(links.length,1);assert.equal(links[0][1],'https://map.naver.com/p/search/'+encodeURIComponent('울산 남구 삼산동'));
 const page=fs.readFileSync('site/index.html','utf8');
-assert.ok(page.indexOf('자동 검색에서 수집되지 않은 신문기사가 있을 수 있습니다.')<page.indexOf('id="health"'));
-assert.ok(page.includes('타 신문 및 지역 언론사 기사도 적극적으로 직접 검색하여 확인'));
+assert.ok(page.indexOf('기사 누락 가능 · 타 신문 적극 검색 ↗')<page.indexOf('id="health"'));
+assert.ok(page.includes('누락된 기사가 있을 수 있으니 다른 신문도 적극적으로 검색해 주세요.'));
+const notice=page.match(/<aside class="search-notice"[\s\S]*?<\/aside>/)[0];assert.ok(!/<p>|<strong>|<small>/.test(notice));assert.ok(/\.search-notice\{[^}]*white-space:nowrap/.test(page));
 assert.ok(page.includes('id="pressJump" href="#pressPanel"'));assert.ok(page.includes('id="pressPanel"'));assert.ok(page.includes("p.open=true;p.scrollIntoView"));
 console.log('Location confidence, grouped links and newspaper reminder: PASS');
 
